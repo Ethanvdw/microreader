@@ -31,7 +31,7 @@
   <span class="badge" id="conn-badge">Disconnected</span>
 </div>
 
-<div class="status-bar" id="status-bar"></div>
+<div class="status-bar" id="status-bar" role="status"></div>
 
 <div class="path-bar">
   <div class="breadcrumb" id="breadcrumb"></div>
@@ -66,7 +66,7 @@
   <div class="log-box" id="log-box"></div>
 </details>
 
-<div class="modal-backdrop" id="modal" style="display:none">
+<dialog id="modal" aria-labelledby="modal-title" aria-describedby="modal-body">
   <div class="modal-card">
     <div class="modal-title" id="modal-title"></div>
     <div class="modal-body" id="modal-body"></div>
@@ -76,7 +76,7 @@
       <button id="modal-confirm"></button>
     </div>
   </div>
-</div>
+</dialog>
 
 <input type="file" id="file-input" multiple style="display:none">
 

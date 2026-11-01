@@ -1,3 +1,4 @@
+#include "microreader/RecoverableFile.h"
 #pragma once
 
 // Receives frames over USB Serial/JTAG and dispatches them.
@@ -272,7 +273,8 @@ static void handle_file_upload(const char* target_dir) {
   snprintf(path, sizeof(path), "%s/%s", target_dir, name);
   mkdir(target_dir, 0775);
 
-  FILE* f = fopen(path, "wb");
+  const std::string staged = std::string(path) + ".mr-part";
+  FILE* f = fopen(staged.c_str(), "wb");
   if (!f) {
     ESP_LOGE(kUpTag, "fopen failed: %s (errno=%d: %s)", path, errno, strerror(errno));
     serial_write("ERR:fopen\n");
@@ -302,23 +304,36 @@ static void handle_file_upload(const char* target_dir) {
       esp_log_level_set("*", ESP_LOG_INFO);
       ESP_LOGE(kUpTag, "timeout, %lu bytes remaining", (unsigned long)remaining);
       fclose(f);
-      remove(path);
+      remove(staged.c_str());
       serial_write("ERR:timeout\n");
       return;
     }
-    fwrite(chunk, 1, want, f);
+    if (fwrite(chunk, 1, want, f) != want) {
+      fclose(f);
+      remove(staged.c_str());
+      g_upload_in_progress = false;
+      esp_log_level_set("*", ESP_LOG_INFO);
+      serial_write("ERR:storage\n");
+      return;
+    }
     crc = esp_rom_crc32_le(crc, chunk, want);
     remaining -= want;
     serial_write_raw(&kAck, 1);
   }
-  fclose(f);
+  if (!microreader::close_written_file(f)) {
+    remove(staged.c_str());
+    g_upload_in_progress = false;
+    esp_log_level_set("*", ESP_LOG_INFO);
+    serial_write("ERR:storage\n");
+    return;
+  }
 
   // Verify CRC.
   uint8_t crc_buf[4];
   if (!serial_read_exact(crc_buf, 4, 2000)) {
     g_upload_in_progress = false;
     esp_log_level_set("*", ESP_LOG_INFO);
-    remove(path);
+    remove(staged.c_str());
     serial_write("ERR:crc_missing\n");
     return;
   }
@@ -327,11 +342,18 @@ static void handle_file_upload(const char* target_dir) {
     g_upload_in_progress = false;
     esp_log_level_set("*", ESP_LOG_INFO);
     ESP_LOGE(kUpTag, "CRC mismatch: got 0x%08lx, expected 0x%08lx", (unsigned long)crc, (unsigned long)expected);
-    remove(path);
+    remove(staged.c_str());
     serial_write("ERR:crc\n");
     return;
   }
 
+  if (!microreader::commit_file(staged, path)) {
+    remove(staged.c_str());
+    g_upload_in_progress = false;
+    esp_log_level_set("*", ESP_LOG_INFO);
+    serial_write("ERR:commit\n");
+    return;
+  }
   g_upload_in_progress = false;
   esp_log_level_set("*", ESP_LOG_INFO);
   ESP_LOGI(kUpTag, "saved %s (%lu bytes, CRC OK)", path, (unsigned long)file_size);
@@ -832,7 +854,8 @@ static void handle_serial_cmd() {
       uint8_t wsz[4];
       if (!serial_read_exact(wsz, 4, 2000)) { serial_write("ERR:size\n"); return; }
       const uint32_t wfsize = wsz[0] | (wsz[1] << 8) | (wsz[2] << 16) | (wsz[3] << 24);
-      FILE* wf = fopen(g_cmd_path, "wb");
+      const std::string staged = std::string(g_cmd_path) + ".mr-part";
+      FILE* wf = fopen(staged.c_str(), "wb");
       if (!wf) {
         ESP_LOGE(kCmdTag, "write: fopen failed: %s (errno=%d)", g_cmd_path, errno);
         serial_write("ERR:fopen\n");
@@ -850,27 +873,47 @@ static void handle_serial_cmd() {
           g_upload_in_progress = false;
           esp_log_level_set("*", ESP_LOG_INFO);
           ESP_LOGE(kCmdTag, "write: timeout, %lu remaining", (unsigned long)wrem);
-          fclose(wf); remove(g_cmd_path);
+          fclose(wf); remove(staged.c_str());
           serial_write("ERR:timeout\n"); return;
         }
-        fwrite(wchunk, 1, wwant, wf);
+        if (fwrite(wchunk, 1, wwant, wf) != wwant) {
+          fclose(wf);
+          remove(staged.c_str());
+          g_upload_in_progress = false;
+          esp_log_level_set("*", ESP_LOG_INFO);
+          serial_write("ERR:storage\n");
+          return;
+        }
         wcrc = esp_rom_crc32_le(wcrc, wchunk, wwant);
         wrem -= wwant;
         serial_write_raw(&kAck, 1);
       }
-      fclose(wf);
+      if (!microreader::close_written_file(wf)) {
+        remove(staged.c_str());
+        g_upload_in_progress = false;
+        esp_log_level_set("*", ESP_LOG_INFO);
+        serial_write("ERR:storage\n");
+        return;
+      }
       uint8_t wcb[4];
       if (!serial_read_exact(wcb, 4, 2000)) {
         g_upload_in_progress = false;
         esp_log_level_set("*", ESP_LOG_INFO);
-        remove(g_cmd_path); serial_write("ERR:crc_missing\n"); return;
+        remove(staged.c_str()); serial_write("ERR:crc_missing\n"); return;
       }
       const uint32_t wexp = wcb[0] | (wcb[1] << 8) | (wcb[2] << 16) | (wcb[3] << 24);
       if (wcrc != wexp) {
         g_upload_in_progress = false;
         esp_log_level_set("*", ESP_LOG_INFO);
         ESP_LOGE(kCmdTag, "write: CRC mismatch: got 0x%08lx expected 0x%08lx", (unsigned long)wcrc, (unsigned long)wexp);
-        remove(g_cmd_path); serial_write("ERR:crc\n"); return;
+        remove(staged.c_str()); serial_write("ERR:crc\n"); return;
+      }
+      if (!microreader::commit_file(staged, g_cmd_path)) {
+        remove(staged.c_str());
+        g_upload_in_progress = false;
+        esp_log_level_set("*", ESP_LOG_INFO);
+        serial_write("ERR:commit\n");
+        return;
       }
       g_upload_in_progress = false;
       esp_log_level_set("*", ESP_LOG_INFO);

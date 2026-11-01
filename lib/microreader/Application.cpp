@@ -1,3 +1,4 @@
+#include "RecoverableFile.h"
 #include "Application.h"
 
 #include <cstdlib>
@@ -302,7 +303,8 @@ IScreen* microreader::Application::screen_for_(ScreenId id) {
 void microreader::Application::save_settings_() {
   if (settings_path_.empty())
     return;
-  FILE* f = std::fopen(settings_path_.c_str(), "w");
+  const std::string staged = settings_path_ + ".mr-part";
+  FILE* f = std::fopen(staged.c_str(), "w");
   if (!f)
     return;
 
@@ -363,7 +365,8 @@ void microreader::Application::save_settings_() {
     std::fprintf(f, "sleep_image=%s\n", sleep_image_path_.c_str());
   std::fprintf(f, "sleep_image_idx=%d\n", sleep_image_idx_);
 
-  std::fclose(f);
+  if (!microreader::close_written_file(f) || !microreader::commit_file(staged, settings_path_))
+    std::remove(staged.c_str());
 }
 void microreader::Application::record_book_opened(const std::string& path) {
   BookIndex::instance().set_last_opened(path, ++open_counter_);
@@ -376,6 +379,7 @@ void microreader::Application::record_book_opened(const std::string& path) {
 void microreader::Application::load_settings_() {
   if (settings_path_.empty())
     return;
+  microreader::recover_file(settings_path_);
   FILE* f = std::fopen(settings_path_.c_str(), "r");
   if (!f)
     return;

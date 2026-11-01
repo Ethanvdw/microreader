@@ -245,15 +245,18 @@ function showDialog({ title, body, confirmLabel = 'OK', danger = false, inputPla
     modalInput.style.display = hasInput ? 'block' : 'none';
     if (hasInput) { modalInput.placeholder = inputPlaceholder; modalInput.value = defaultValue; }
 
-    modal.style.display = 'flex';
-    requestAnimationFrame(() => { if (hasInput) { modalInput.focus(); modalInput.select(); } else modalConfirm.focus(); });
+    const opener = document.activeElement;
+    modal.showModal();
+    requestAnimationFrame(() => { if (hasInput) { modalInput.focus(); modalInput.select(); } else (danger ? modalCancel : modalConfirm).focus(); });
 
     const done = result => {
-      modal.style.display = 'none';
+      modal.close();
+      opener?.focus();
       modalConfirm.removeEventListener('click', onOk);
       modalCancel.removeEventListener('click', onCancel);
       modal.removeEventListener('click', onBackdrop);
-      document.removeEventListener('keydown', onKey);
+      modal.removeEventListener('cancel', onEscape);
+      modalInput.removeEventListener('keydown', onKey);
       resolve(result);
     };
     const onOk     = () => done(hasInput ? modalInput.value.trim() : true);
@@ -261,12 +264,14 @@ function showDialog({ title, body, confirmLabel = 'OK', danger = false, inputPla
     const onBackdrop = e => { if (e.target === modal) onCancel(); };
     const onKey = e => {
       if (e.key === 'Enter') onOk();
-      if (e.key === 'Escape') onCancel();
+
     };
     modalConfirm.addEventListener('click', onOk);
     modalCancel.addEventListener('click', onCancel);
     modal.addEventListener('click', onBackdrop);
-    document.addEventListener('keydown', onKey);
+    const onEscape = e => { e.preventDefault(); onCancel(); };
+    modal.addEventListener('cancel', onEscape);
+    modalInput.addEventListener('keydown', onKey);
   });
 }
 
@@ -358,12 +363,12 @@ function renderEntries(entries) {
       tr.innerHTML = `
         <td class="col-name"><div class="entry-name">
           <span class="entry-icon">📁</span>
-          <span class="entry-label is-dir">${escHtml(entry.name)}</span>
+          <a class="entry-label is-dir" href="#${escHtml(encodeURIComponent(fullPath))}">${escHtml(entry.name)}</a>
         </div></td>
         <td class="col-size file-size">—</td>
         <td class="col-date file-date">—</td>
         <td class="col-actions">${actions}</td>`;
-      tr.querySelector('.is-dir').addEventListener('click', () => navigate(fullPath, { push: true }));
+      tr.querySelector('.is-dir').addEventListener('click', e => { e.preventDefault(); navigate(fullPath, { push: true }); });
     } else {
       tr.innerHTML = `
         <td class="col-name"><div class="entry-name">
@@ -374,6 +379,8 @@ function renderEntries(entries) {
         <td class="col-date file-date">${fmtDate(entry.mtime)}</td>
         <td class="col-actions">${actions}</td>`;
     }
+    tr.querySelector('.btn-ren').setAttribute('aria-label', 'Rename ' + entry.name);
+    tr.querySelector('.btn-del').setAttribute('aria-label', 'Delete ' + entry.name);
     tr.querySelector('.btn-ren').addEventListener('click', () => onRename(fullPath));
     tr.querySelector('.btn-del').addEventListener('click', () => onDelete(fullPath, entry.type));
     fileTbody.appendChild(tr);
@@ -514,8 +521,33 @@ async function onUpload(files) {
   const list = [...files];
   if (!list.length) return;
   setBusy(true);
+  let entries;
+  try {
+    entries = await cmdDirList(currentPath);
+  } catch (error) {
+    setStatus('Could not check destination: ' + error.message);
+    setBusy(false);
+    return;
+  }
+  const existing = new Set(entries.map(entry => entry.name.toLowerCase()));
+  const failed = [];
+  let skipped = 0;
+  let uploaded = 0;
   for (let i = 0; i < list.length; i++) {
     const file = list[i];
+    const nameKey = file.name.toLowerCase();
+    if (existing.has(nameKey)) {
+      const replace = await showDialog({
+        title: 'Replace existing file?',
+        body: `A file or folder named <code>${escHtml(file.name)}</code> already exists.`,
+        confirmLabel: 'Replace',
+        danger: true,
+      });
+      if (!replace) {
+        skipped++;
+        continue;
+      }
+    }
     const dest = currentPath + '/' + file.name;
     progressWrap.classList.add('visible');
     progressFill.style.width = '0%';
@@ -524,16 +556,21 @@ async function onUpload(files) {
     try {
       await cmdWriteFile(dest, file, pct => { progressFill.style.width = (pct * 100).toFixed(1) + '%'; });
       progressFill.style.width = '100%';
+      uploaded++;
+      existing.add(nameKey);
       log(`OK: ${file.name}`);
       setStatus(`Uploaded ${file.name}`);
     } catch (e) {
-      log(`Upload failed: ${e.message}`);
+      failed.push(file.name);
+      log(`Upload failed for ${file.name}: ${e.message}`);
       setStatus('Upload failed: ' + e.message);
     }
   }
   progressWrap.classList.remove('visible');
   setBusy(false);
   await navigate(currentPath);
+  const summary = `${uploaded} of ${list.length} files uploaded${skipped ? `, ${skipped} skipped` : ""}`;
+  setStatus(failed.length ? `${summary}. Failed: ${failed.join(", ")}` : summary);
 }
 
 // Events

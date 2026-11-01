@@ -72,7 +72,8 @@ details summary { cursor: pointer; font-size: 0.8rem; color: var(--text-faint); 
 .log-box { background: var(--log-bg); color: var(--log-text); font-family: monospace; font-size: 0.75rem; padding: 12px; border-radius: 8px; max-height: 160px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; margin-top: 8px; }
 
 /* Modal */
-.modal-backdrop { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: center; justify-content: center; z-index: 100; }
+#modal { padding: 0; border: 0; background: transparent; color: inherit; max-width: calc(100% - 2rem); }
+#modal::backdrop { background: var(--backdrop); }
 .modal-card { background: var(--bg-surface); border-radius: 14px; padding: 24px; width: 360px; max-width: 92vw; box-shadow: var(--shadow-modal); }
 .modal-title { font-size: 1rem; font-weight: 600; margin-bottom: 6px; }
 .modal-body { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 20px; }

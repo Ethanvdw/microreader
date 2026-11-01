@@ -75,6 +75,7 @@ void MainMenu::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& run
 
   if (needs_scan_) {
     needs_scan_ = false;
+    initial_selection_ = last_selected_path_;
     scan_directory_(buf);
     populate_list_();
 
@@ -88,6 +89,10 @@ void MainMenu::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& run
 
 void MainMenu::on_select(int index) {
   if (is_separator(index)) return;
+  if (has_books_dir() && index == count() - 1) {
+    needs_scan_ = true;
+    return;
+  }
   int real = entries_index_for(index);
   last_selected_path_ = entries_[real].path;
   app_->record_book_opened(entries_[real].path);
@@ -129,7 +134,7 @@ void MainMenu::scan_directory_(DrawBuffer& buf) {
 int MainMenu::count() const {
   int n = static_cast<int>(entries_.size());
   if (separator_visual_index_ >= 0) ++n;
-  return n;
+  return n + (has_books_dir() ? 1 : 0);
 }
 
 bool MainMenu::is_separator(int index) const {
@@ -137,6 +142,8 @@ bool MainMenu::is_separator(int index) const {
 }
 
 std::string_view MainMenu::get_item_label(int index) const {
+  if (has_books_dir() && index == count() - 1)
+    return entries_.empty() ? "No books - Refresh library" : "Refresh library";
   if (is_separator(index)) return {};
   int real = entries_index_for(index);
   if (real < 0 || real >= static_cast<int>(entries_.size()))

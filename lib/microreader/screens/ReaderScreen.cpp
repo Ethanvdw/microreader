@@ -1,3 +1,4 @@
+#include "microreader/RecoverableFile.h"
 #include "ReaderScreen.h"
 
 #include <cstdio>
@@ -305,6 +306,7 @@ void ReaderScreen::start(DrawBuffer& buf, IRuntime& runtime) {
     return;
   }
   buf_was_touched_ = false;
+  const char* open_error = "Could not open book";
 
   if (!mrb_ok) {
     // Upload the current frame before scratch buffer use so the display
@@ -315,6 +317,8 @@ void ReaderScreen::start(DrawBuffer& buf, IRuntime& runtime) {
       if (!check) {
         MR_LOGI("reader", "epub not found: '%s'", path_.c_str());
         open_ok_ = false;
+        open_error = "Book missing - Refresh library";
+        buf_was_touched_ = true;
         goto show_error;
       }
       std::fclose(check);
@@ -408,7 +412,7 @@ show_error:
 #endif
   if (buf_was_touched_) {
     buf.fill(true);
-    buf.draw_text(kPaddingLeft, kPaddingTop, "Failed to open book", true, kScale);
+    buf.draw_text(kPaddingLeft, kPaddingTop, open_error, true, kScale);
   }
 }
 
@@ -1056,13 +1060,14 @@ bool ReaderScreen::prev_page_() {
 void ReaderScreen::save_position_() {
   if (pos_path_.empty())
     return;
-  const std::string& path = pos_path_;
-  FILE* f = std::fopen(path.c_str(), "w");
+  const std::string staged = pos_path_ + ".mr-part";
+  FILE* f = std::fopen(staged.c_str(), "w");
   if (!f)
     return;
   std::fprintf(f, "%u %u %u %u\n", static_cast<unsigned>(chapter_idx_), static_cast<unsigned>(page_pos_.paragraph),
                static_cast<unsigned>(page_pos_.offset), static_cast<unsigned>(page_pos_.text_offset));
-  std::fclose(f);
+  if (!microreader::close_written_file(f) || !microreader::commit_file(staged, pos_path_))
+    std::remove(staged.c_str());
 }
 
 void ReaderScreen::load_position_() {
@@ -1070,6 +1075,7 @@ void ReaderScreen::load_position_() {
     return;
 
   // Try the current (hash-based) key first.
+  microreader::recover_file(pos_path_);
   FILE* f = std::fopen(pos_path_.c_str(), "r");
   bool migrating = false;
 
