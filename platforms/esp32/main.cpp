@@ -22,6 +22,7 @@
 #include "runtime.h"
 #include "sdcard.h"
 #include "serial_communication.h"
+#include "wireless.h"
 
 static void verify_ota() {
   const esp_partition_t* running = esp_ota_get_running_partition();
@@ -156,6 +157,14 @@ extern "C" void app_main(void) {
 
   app.set_invalidate_font_fn([]() { FontPartition::invalidate(); });
 
+#ifndef QEMU_BUILD
+  app.set_transfer_fn([] {
+    const bool acquired = !transfer_busy.test_and_set();
+    wireless_transfer(buf, epd, input, acquired && g_index_op == SerialIndexOp::None);
+    if (acquired) transfer_busy.clear();
+    app.keep_awake();
+  });
+#endif
   app.start(buf, runtime);
 
   ESP_LOGI("mem", "after app.start: free=%lu largest=%lu", (unsigned long)esp_get_free_heap_size(),

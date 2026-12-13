@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include <optional>
 #include <functional>
 #include <memory>
 
@@ -77,6 +78,13 @@ class ReaderScreen final : public IScreen {
   void start(DrawBuffer& buf, IRuntime& runtime) override;
   void stop() override;
   // pause(): keep mrb_ open while a child screen (options/chapter) is active.
+  bool can_bookmark() const { return open_ok_ && !pos_path_.empty(); }
+  size_t bookmark_count() const { return bookmarks_.size(); }
+  std::string bookmark_label(size_t index) const;
+  bool add_bookmark();
+  bool remove_bookmark(size_t index);
+  void jump_to_bookmark(size_t index);
+
   void pause() override {}
   // resume(): return from a child screen — handle any pending navigation, then re-render.
   void resume(DrawBuffer& buf, IRuntime& runtime) override;
@@ -131,6 +139,7 @@ class ReaderScreen final : public IScreen {
   bool open_ok_ = false;
   bool buf_was_touched_ = false;
   bool cache_only_ = false;
+  bool finish_recorded_ = false;
 
   // Navigation history: stack of positions pushed before following a hyperlink.
   struct NavHistoryEntry {
@@ -139,6 +148,11 @@ class ReaderScreen final : public IScreen {
   };
   static constexpr size_t kMaxNavHistory = 8;
   std::vector<NavHistoryEntry> nav_history_;
+  static constexpr size_t kMaxBookmarks = 32;
+  std::vector<NavHistoryEntry> bookmarks_;
+  std::optional<NavHistoryEntry> bookmark_target_;
+  void load_bookmarks_();
+  bool save_bookmarks_(const std::vector<NavHistoryEntry>& entries) const;
 
   // Reader options menu â€” pushed when user presses Button1.
   // Prep (set_settings + populate) happens before calling app_->push_screen(ReaderOptions).
@@ -152,9 +166,6 @@ class ReaderScreen final : public IScreen {
   bool grayscale_pending_ = false;
   bool grayscale_active_ = false;
   std::vector<PageLink> page_links_;
-
-  // Returns the filename stem of path_ (no directory, no extension).
-  std::string book_stem_() const;
 
   bool decode_image_to_buffer_(uint16_t img_key, uint32_t offset, DrawBuffer& buf, int dest_x, int dest_y,
                                uint16_t max_w, uint16_t max_h, uint16_t src_y = 0, uint16_t clip_h = 0);

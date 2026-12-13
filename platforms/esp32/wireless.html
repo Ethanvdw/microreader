@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Microreader · Wireless Transfer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;padding:20px;max-width:860px;background:#f0f0f0;color:#222;font:16px/1.45 system-ui,sans-serif}
+header,nav,.row,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:22px}
+h1{font-size:22px;letter-spacing:-.8px;margin:0}
+small,footer,#space{color:#555;font-size:14px}
+main{background:white;padding:20px;border:1px solid #ddd;border-radius:16px}
+button,input,a{font:inherit;border-radius:8px;padding:9px 12px;color:#1558b0}
+button,a{border:0;background:#e8f0fe;text-decoration:none;cursor:pointer;font-weight:550}
+button:hover,a:hover{background:#d4e5fc}
+button:disabled{opacity:.55;cursor:wait}
+input{border:1px solid #ccc;min-width:0;width:100%;color:#222}
+#drop{background:#f6f9ff;border:1px dashed #7baaf7;padding:22px;text-align:center;border-radius:12px}
+#drop.over,#choose{background:#1558b0;color:white}
+#drop small{display:block;margin-top:8px}
+nav{margin:18px 0;gap:5px}
+nav button,.folder{padding:6px;background:none;overflow-wrap:anywhere;text-align:left}
+.row{padding:14px 0;border-bottom:1px solid #eee;overflow-wrap:anywhere}
+.name{flex:1 1 200px;min-width:0}
+.tools{gap:6px}
+.tools>*{font-size:14px;padding:9px}
+.danger,.error{color:#b3261e}
+.danger{background:#fff0ef}
+#notice:empty,#queue:empty{display:none}
+#queue{max-height:230px;overflow:auto}
+progress{width:100%;accent-color:#1558b0}
+footer{text-align:center;margin:18px}
+@media(max-width:540px){body{padding:12px}main{padding:14px}.tools{width:100%}.tools>*{flex:auto;text-align:center}}
+</style>
+<header><h1>Microreader</h1><span id="space">Connecting…</span></header>
+<main>
+<div id="drop">
+  <input id="files" type="file" accept=".epub,application/epub+zip" multiple hidden>
+  <button id="choose">Add EPUBs</button>
+  <small>Or drop books here to upload to this folder</small>
+</div>
+<div id="queue" aria-live="polite"></div>
+<p id="notice" class="error" role="alert"></p>
+<nav id="path" aria-label="Current folder"></nav>
+<div class="tools"><input class="name" id="search" type="search" placeholder="Search this folder" aria-label="Search this folder">
+<button id="newFolder">New folder</button><button id="reload">Refresh</button></div>
+<section id="list" aria-label="Books and folders"></section>
+</main>
+<footer>Press Back on your reader to stop sharing. Idle sessions close after 10 minutes.</footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const element = (tag, text, style='') => {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  el.className = style;
+  return el;
+};
+const button = (label, action, style) => {
+  const el = element('button', label, style);
+  el.onclick = action;
+  return el;
+};
+const url = (route,path) => '/api/' + route + '?path=' + encodeURIComponent(path);
+let folder = '/', entries = [], token = '', busy = false;
+function lock(value) {
+  busy = value;
+  for (const el of document.querySelectorAll('main button:not(.cancel),input')) el.disabled = value;
+  $('list').inert = value;
+}
+async function request(route, path, method='GET', body) {
+  const headers = method === 'GET' ? {} : {'X-Session':token};
+  const res = await fetch(url(route,path), {method, headers, body});
+  if (!res.ok) throw Error((await res.text()).slice(0, 150));
+  return method === 'GET' ? res.json() : res.text();
+}
+async function refresh(target=folder) {
+  const status = await request('status','/');
+  token = status.token;
+  $('space').textContent = status.freeMiB.toLocaleString() + ' MiB available';
+  entries = await request('files',target === '/' ? '/' : target.slice(0,-1));
+  entries.sort(([a,x],[b,y]) => b-a || x.localeCompare(y,undefined,{numeric:true}));
+  if (target !== folder) $('search').value = '';
+  folder = target;
+  const nav = $('path');
+  nav.replaceChildren(button('SD card',()=>run(null,'/')));
+  let current = '/';
+  for (const part of folder.split('/').filter(Boolean)) {
+    current += part + '/';
+    const dest = current;
+    nav.append(' / ', button(part,()=>run(null,dest)));
+  }
+  render();
+}
+async function run(action, target=folder) {
+  if (busy) return;
+  lock(true);
+  $('notice').textContent = '';
+  try {
+    if (action) await action();
+    await refresh(target);
+  } catch (err) {
+    $('notice').textContent = err.message + ' · Check your connection and refresh.';
+  } finally { lock(false); }
+}
+function render() {
+  const list = $('list');
+  list.replaceChildren();
+  for (const [dir,name] of entries) {
+    if (!name.toLowerCase().includes($('search').value.toLowerCase())) continue;
+    const path = folder + name, row = element('div','','row');
+    if (dir) {
+      row.append(button(name + '/',()=>run(null,path+'/'),'folder'));
+    } else {
+      const actions = element('div','','tools');
+      const link = element('a','Download');
+      link.href = url('download',path);
+      link.download = name;
+      actions.append(link, button('Rename',()=>{
+        const next = prompt('New filename including .epub',name);
+        if (next && next !== name) run(()=>request('move',path,'POST',folder+next));
+      }), button('Move',()=>{
+        const dest = prompt('Destination folder, e.g. /books/', folder);
+        if (dest) run(()=>request('move',path,'POST',dest.replace(/\/*$/,'/')+name));
+      }), button('Delete',()=>{
+        if (confirm('Delete '+name+' from your reader?')) run(()=>request('files',path,'DELETE'));
+      },'danger'));
+      row.append(element('span',name,'name'),actions);
+    }
+    list.append(row);
+  }
+  if (!list.childElementCount) list.append(element('p',$('search').value?'No matches':'No books or folders here yet.'));
+}
+function upload(file, dest, row) {
+  return new Promise(resolve=>{
+    const xhr = new XMLHttpRequest();
+    const bar = document.createElement('progress');
+    bar.max = file.size || 1;
+    const label = element('span',file.name,'name');
+    const cancel = button('Cancel',()=>xhr.abort(),'cancel');
+    row.replaceChildren(label,cancel,bar);
+    xhr.open('PUT',url('upload',dest));
+    xhr.setRequestHeader('X-Session',token);
+    xhr.upload.onprogress = e=>{
+      bar.value = e.loaded;
+      if (e.loaded === file.size) { label.textContent = file.name+' · Checking EPUB…'; cancel.disabled = true; }
+    };
+    xhr.onloadend = ()=>{
+      const ok = xhr.status === 200;
+      const result = ok ? 'Added' : xhr.responseText.slice(0,150) || 'Cancelled or disconnected';
+      row.replaceChildren(element('span',file.name+' · '+result,ok?'name':'name error'));
+      if (!ok) row.append(button('Retry',()=>run(()=>upload(file,dest,row))));
+      resolve();
+    };
+    xhr.send(file);
+  });
+}
+function enqueue(files) {
+  if (!files.length || busy) return;
+  const queue = $('queue');
+  queue.replaceChildren();
+  run(async()=>{
+    for (const file of files) {
+      const row = element('div','','row');
+      queue.append(row);
+      queue.scrollTop = queue.scrollHeight;
+      if (!/\.epub$/i.test(file.name)) row.append(element('span',file.name+' · EPUBs only','error'));
+      else await upload(file,folder+file.name,row);
+    }
+  });
+}
+$('choose').onclick = ()=>$('files').click();
+$('files').onchange = e=>{ enqueue([...e.target.files]); e.target.value=''; };
+$('drop').ondragover = e=>{ e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = ()=>$('drop').classList.remove('over');
+$('drop').ondrop = e=>{ e.preventDefault(); $('drop').classList.remove('over'); enqueue([...e.dataTransfer.files]); };
+$('search').oninput = render;
+$('reload').onclick = ()=>run();
+$('newFolder').onclick = ()=>{
+  const name = prompt('New folder name');
+  if (name) run(()=>request('mkdir',folder+name,'POST'));
+};
+run();
+</script>
+</html>

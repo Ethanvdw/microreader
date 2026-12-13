@@ -1,3 +1,4 @@
+#include "microreader/content/Transfer.h"
 #include "microreader/RecoverableFile.h"
 #include "ReaderScreen.h"
 
@@ -25,21 +26,6 @@ namespace microreader {
 // ---------------------------------------------------------------------------
 // ReaderScreen — path helpers
 // ---------------------------------------------------------------------------
-
-std::string ReaderScreen::book_stem_() const {
-  const char* name = path_.c_str();
-  const char* sep = std::strrchr(name, '/');
-#ifdef _WIN32
-  const char* bsep = std::strrchr(name, '\\');
-  if (bsep && (!sep || bsep > sep))
-    sep = bsep;
-#endif
-  if (sep)
-    name = sep + 1;
-  const char* dot = std::strrchr(name, '.');
-  size_t len = dot ? static_cast<size_t>(dot - name) : std::strlen(name);
-  return std::string(name, len);
-}
 
 // ---------------------------------------------------------------------------
 // ReaderScreen — image size resolution
@@ -284,8 +270,8 @@ void ReaderScreen::start(DrawBuffer& buf, IRuntime& runtime) {
     app_->font_manager()->ensure_ready(buf);
   MR_LOGI("reader", "font ready");
 
-  // Build cache path: <data_dir>/cache/<stem>/book.mrb
-  book_cache_dir_ = data_dir_ + "/cache/" + book_stem_();
+  // Build cache path: <data_dir>/cache/<path hash>/book.mrb
+  book_cache_dir_ = data_dir_ + "/cache/" + cache_key(path_);
 #ifdef ESP_PLATFORM
   mkdir(book_cache_dir_.c_str(), 0775);
 #else
@@ -404,6 +390,8 @@ void ReaderScreen::start(DrawBuffer& buf, IRuntime& runtime) {
   saved_chapter_idx_ = 0;
   saved_page_pos_ = PagePosition{0, 0};
   load_position_();
+  load_bookmarks_();
+  finish_recorded_ = false;
   load_chapter_(saved_chapter_idx_);
   if (!chapter_src_) {
     // Fallback to chapter 0 if saved index is invalid.
@@ -442,7 +430,15 @@ void ReaderScreen::resume(DrawBuffer& buf, IRuntime& runtime) {
     return;
 
   // Handle pending chapter jump (from ChapterSelectScreen).
-  if (app_ && app_->chapter_select()->has_pending()) {
+  if (bookmark_target_) {
+    const auto target = *bookmark_target_;
+    bookmark_target_.reset();
+    nav_history_.clear();
+    load_chapter_(target.chapter_idx);
+    page_pos_ = target.page_pos;
+    layout_engine_.set_image_size_fn(image_size_fn_);
+    layout_engine_.set_hyphenation_lang(detect_language(mrb_.metadata().language));
+  } else if (app_ && app_->chapter_select()->has_pending()) {
     saved_chapter_idx_ = app_->chapter_select()->pending_chapter();
     saved_page_pos_ = PagePosition{app_->chapter_select()->pending_para_index(), 0, 0};
     app_->chapter_select()->clear_pending();
@@ -491,6 +487,8 @@ void ReaderScreen::stop() {
   book_key_.clear();
   book_key_.shrink_to_fit();
   nav_history_.clear();
+  bookmarks_.clear();
+  bookmark_target_.reset();
   open_ok_ = false;
   // saved_chapter_idx_ / saved_page_pos_ are intentionally NOT reset here —
   // resume() uses them as the nav-history origin when a link jump is pending.
@@ -594,6 +592,12 @@ void ReaderScreen::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime&
   if (page_delta > 0) {
     for (int i = 0; i < page_delta; ++i)
       changed = next_page_() || changed;
+    // Advancing beyond the final page distinguishes finishing from opening
+    // the last page via the chapter menu or a bookmark.
+    if (!changed && !finish_recorded_ && page_.at_chapter_end &&
+        chapter_idx_ + 1 == mrb_.chapter_count() && !data_dir_.empty()) {
+      finish_recorded_ = BookIndex::instance().mark_finished(path_, data_dir_ + "/book_index.dat");
+    }
   } else if (page_delta < 0) {
     for (int i = 0; i > page_delta; --i)
       changed = prev_page_() || changed;
@@ -1084,6 +1088,78 @@ bool ReaderScreen::prev_page_() {
 // ---------------------------------------------------------------------------
 // Bookmark persistence
 // ---------------------------------------------------------------------------
+
+std::string ReaderScreen::bookmark_label(size_t index) const {
+  const auto& mark = bookmarks_[index];
+  const auto& toc = mrb_.toc();
+  std::string label = "Chapter " + std::to_string(mark.chapter_idx + 1);
+  for (const auto& entry : toc.entries) {
+    if (entry.file_idx == mark.chapter_idx && entry.para_index <= mark.page_pos.paragraph)
+      label = entry.label.to_string(toc.pool);
+  }
+  return std::to_string(index + 1) + ". " + label + " · ¶" + std::to_string(mark.page_pos.paragraph + 1);
+}
+
+bool ReaderScreen::add_bookmark() {
+  if (!can_bookmark()) return false;
+  for (const auto& entry : bookmarks_)
+    if (entry.chapter_idx == chapter_idx_ && entry.page_pos == page_pos_) return true;
+  if (bookmarks_.size() >= kMaxBookmarks) return false;
+  auto updated = bookmarks_;
+  updated.push_back({chapter_idx_, page_pos_});
+  if (!save_bookmarks_(updated)) return false;
+  bookmarks_.swap(updated);
+  return true;
+}
+
+bool ReaderScreen::remove_bookmark(size_t index) {
+  if (index >= bookmarks_.size()) return false;
+  auto updated = bookmarks_;
+  updated.erase(updated.begin() + index);
+  if (!save_bookmarks_(updated)) return false;
+  bookmarks_.swap(updated);
+  return true;
+}
+
+void ReaderScreen::jump_to_bookmark(size_t index) {
+  if (index < bookmarks_.size())
+    bookmark_target_ = bookmarks_[index];
+}
+
+void ReaderScreen::load_bookmarks_() {
+  bookmarks_.clear();
+  bookmark_target_.reset();
+  if (pos_path_.empty()) return;
+  const auto path = pos_path_ + ".marks";
+  if (!recover_file(path)) return;
+  FILE* f = std::fopen(path.c_str(), "r");
+  if (!f) return;
+  char row[80];
+  if (std::fgets(row, sizeof(row), f) && std::strcmp(row, "microreader-bookmarks-v1\n") == 0) {
+    while (bookmarks_.size() < kMaxBookmarks && std::fgets(row, sizeof(row), f)) {
+      unsigned chapter, paragraph, offset, text_offset;
+      if (std::sscanf(row, "%u %u %u %u", &chapter, &paragraph, &offset, &text_offset) == 4 &&
+          chapter < mrb_.chapter_count() && paragraph <= UINT16_MAX && offset <= UINT16_MAX) {
+        bookmarks_.push_back({chapter, {static_cast<uint16_t>(paragraph), static_cast<uint16_t>(offset), text_offset}});
+      }
+    }
+  }
+  std::fclose(f);
+}
+
+bool ReaderScreen::save_bookmarks_(const std::vector<NavHistoryEntry>& entries) const {
+  const auto path = pos_path_ + ".marks";
+  const auto staged = path + ".mr-part";
+  FILE* f = std::fopen(staged.c_str(), "w");
+  if (!f) return false;
+  std::fputs("microreader-bookmarks-v1\n", f);
+  for (const auto& entry : entries)
+    std::fprintf(f, "%u %u %u %u\n", unsigned(entry.chapter_idx), unsigned(entry.page_pos.paragraph),
+                 unsigned(entry.page_pos.offset), unsigned(entry.page_pos.text_offset));
+  if (close_written_file(f) && commit_file(staged, path)) return true;
+  std::remove(staged.c_str());
+  return false;
+}
 
 void ReaderScreen::save_position_() {
   if (pos_path_.empty())

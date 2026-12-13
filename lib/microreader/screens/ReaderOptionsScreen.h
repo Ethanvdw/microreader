@@ -147,6 +147,7 @@ class ReaderOptionsScreen final : public ListMenuScreen {
  protected:
   void on_start() override;
   void on_select(int index) override;
+  void on_back() override;
 
  private:
   ReaderSettings* settings_ = nullptr;
@@ -163,6 +164,14 @@ class ReaderOptionsScreen final : public ListMenuScreen {
   int idx_pub_fonts_ = -1;
   int idx_chapters_ = -1;
   int idx_rotate_display_ = -1;
+  int idx_bookmarks_ = -1;
+  bool bookmarks_open_ = false;
+  int bookmark_selected_ = -1;
+  std::string bookmark_message_;
+
+  void redraw_bookmarks_(int selection = 0);
+  void select_bookmark_(int index);
+
   int idx_links_ = -1;
 
   // Page links set by ReaderScreen before pushing this screen.

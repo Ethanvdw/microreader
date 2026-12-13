@@ -1,5 +1,11 @@
 #include "microreader/RecoverableFile.h"
 #pragma once
+#include <atomic>
+#include "microreader/content/Transfer.h"
+
+// Hold ownership for an entire serial frame or wireless session, never while
+// waiting for USB input. The main task must not block on pending serial work.
+static std::atomic_flag transfer_busy = ATOMIC_FLAG_INIT;
 
 // Receives frames over USB Serial/JTAG and dispatches them.
 //
@@ -347,7 +353,7 @@ static void handle_file_upload(const char* target_dir) {
     return;
   }
 
-  if (!microreader::commit_file(staged, path)) {
+  if (!microreader::invalidate_book(path) || !microreader::commit_file(staged, path)) {
     remove(staged.c_str());
     g_upload_in_progress = false;
     esp_log_level_set("*", ESP_LOG_INFO);
@@ -542,7 +548,7 @@ static void remove_recursive(const char* path) {
   DIR* d = opendir(path);
   if (!d) {
     // Not a directory (or doesn't exist) — try plain remove.
-    remove(path);
+    microreader::delete_file(path);
     return;
   }
   struct dirent* ent;
@@ -553,7 +559,7 @@ static void remove_recursive(const char* path) {
     if (ent->d_type == DT_DIR) {
       remove_recursive(child);
     } else {
-      remove(child);
+      microreader::delete_file(child);
     }
   }
   closedir(d);
@@ -908,7 +914,7 @@ static void handle_serial_cmd() {
         ESP_LOGE(kCmdTag, "write: CRC mismatch: got 0x%08lx expected 0x%08lx", (unsigned long)wcrc, (unsigned long)wexp);
         remove(staged.c_str()); serial_write("ERR:crc\n"); return;
       }
-      if (!microreader::commit_file(staged, g_cmd_path)) {
+      if (!microreader::invalidate_book(g_cmd_path) || !microreader::commit_file(staged, g_cmd_path)) {
         remove(staged.c_str());
         g_upload_in_progress = false;
         esp_log_level_set("*", ESP_LOG_INFO);
@@ -950,7 +956,7 @@ static void handle_serial_cmd() {
       nsrc[sizeof(nsrc) - 1] = '\0';
       if (!read_cmd_path("rename_dst"))
         return;
-      if (rename(nsrc, g_cmd_path) == 0) {
+      if (microreader::move_file(nsrc, g_cmd_path)) {
         ESP_LOGI(kCmdTag, "renamed: %s -> %s", nsrc, g_cmd_path);
         // Update the book index based on what changed. Three cases:
         //   src book + dst book  → Rename (preserves metadata + last_open_order)
@@ -1071,6 +1077,14 @@ static void serial_receiver_task(void* /*arg*/) {
     if (usb_serial_jtag_read_bytes(&byte, 1, pdMS_TO_TICKS(50)) != 1)
 #endif
       continue;
+
+    if (transfer_busy.test_and_set()) {
+      lut_pos = epub_pos = simg_pos = sdfn_pos = cmd_pos = font_pos = 0;
+      continue;
+    }
+    struct ReleaseFrame {
+      ~ReleaseFrame() { transfer_busy.clear(); }
+    } release_frame;
 
     // Match LUT magic.
     if (byte == kLutMagic[lut_pos]) {

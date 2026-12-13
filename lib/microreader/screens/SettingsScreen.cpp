@@ -93,10 +93,19 @@ static std::string get_font_value(const std::string& font_path) {
 
 void SettingsScreen::on_start() {
   title_ = "Settings";
-  subtitle_ = MICROREADER_VERSION;
+  subtitle_.clear();
   pending_destructive_ = DestructiveAction::None;
   pending_destructive_index_ = -1;
   pending_destructive_label_.clear();
+  toast_idx_ = -1;
+  toast_frames_ = 0;
+  toast_original_label_.clear();
+  idx_advanced_ = idx_transfer_ = idx_clear_cache_ = idx_rebuild_index_ = -1;
+  idx_switch_ota_ = idx_invalidate_font_ = idx_spiffs_ = -1;
+  if (advanced_) {
+    build_advanced_menu_();
+    return;
+  }
 
   sd_fonts_.clear();
   sd_fonts_.push_back("Bookerly");
@@ -230,6 +239,36 @@ void SettingsScreen::on_start() {
   add_separator();
 
   if (data_dir_) {
+    if (app_ && app_->can_transfer()) {
+      idx_transfer_ = count();
+      add_item("Wireless Transfer");
+    }
+  }
+
+  bool has_advanced = data_dir_ != nullptr;
+#ifdef ESP_PLATFORM
+  has_advanced = true;
+#endif
+  if (has_advanced) {
+    idx_advanced_ = count();
+    add_item("Advanced Settings");
+  }
+
+  // --- Demos ---
+#ifdef MICROREADER_ENABLE_DEMOS
+  add_separator();
+  idx_bouncing_ball_ = count();
+  add_item("Bouncing Ball");
+
+  idx_grayscale_demo_ = count();
+  add_item("Grayscale Demo");
+#endif
+}
+
+void SettingsScreen::build_advanced_menu_() {
+  title_ = "Advanced Settings";
+  subtitle_ = MICROREADER_VERSION;
+  if (data_dir_) {
     idx_clear_cache_ = count();
     add_item("Clear Cache");
 
@@ -256,7 +295,7 @@ void SettingsScreen::on_start() {
       if (state == ESP_OTA_IMG_VALID || state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_PENDING_VERIFY ||
           state == ESP_OTA_IMG_UNDEFINED) {
         idx_switch_ota_ = count();
-        char label[24];
+        char label[32];
         std::snprintf(label, sizeof(label), "Switch to %s", next->label);
         add_item(label);
       }
@@ -264,15 +303,6 @@ void SettingsScreen::on_start() {
   }
 #endif
 
-  // --- Demos ---
-#ifdef MICROREADER_ENABLE_DEMOS
-  add_separator();
-  idx_bouncing_ball_ = count();
-  add_item("Bouncing Ball");
-
-  idx_grayscale_demo_ = count();
-  add_item("Grayscale Demo");
-#endif
 }
 
 void SettingsScreen::on_select(int index) {
@@ -346,15 +376,30 @@ void SettingsScreen::on_select(int index) {
     cancel_destructive_confirmation_();
   }
 #ifdef MICROREADER_ENABLE_DEMOS
-  if (index == idx_bouncing_ball_) {
+  if (!advanced_ && index == idx_bouncing_ball_) {
     app_->push_screen(ScreenId::BouncingBall);
     return;
   }
-  if (index == idx_grayscale_demo_) {
+  if (!advanced_ && index == idx_grayscale_demo_) {
     app_->push_screen(ScreenId::GrayscaleDemo);
     return;
   }
 #endif
+  if (index == idx_advanced_) {
+    advanced_ = true;
+    restart();
+    set_selected(0);
+    request_redraw();
+    return;
+  }
+  if (advanced_ && index != idx_clear_cache_ && index != idx_rebuild_index_ &&
+      index != idx_switch_ota_ && index != idx_invalidate_font_ && index != idx_spiffs_)
+    return;
+  if (index == idx_transfer_) {
+    app_->transfer();
+    app_->pop_screen();
+    return;
+  }
   if (index == idx_clear_cache_) {
     clear_cache_();
     toast_original_label_ = get_item_label(idx_clear_cache_);
@@ -373,91 +418,95 @@ void SettingsScreen::on_select(int index) {
       BookIndex::instance().build_index(root_dir, *buf_);
       BookIndex::instance().save(index_path);
       buf_->reset_after_scratch(true);
+      advanced_ = false;
       app_->pop_screen();  // go back to main menu
     }
     return;
   }
-  if (index == idx_sort_order_) {
-    if (app_) {
-      BookSortOrder order = (app_->sort_order() == BookSortOrder::Alphabetical) ? BookSortOrder::LastOpened : BookSortOrder::Alphabetical;
-      app_->set_sort_order(order);
-      set_item_value(idx_sort_order_, get_sort_order_value(order));
-    }
-    return;
-  }
-  if (index == idx_list_format_) {
-    if (app_->main_menu()) {
-      auto fmt = app_->main_menu()->list_format();
-      if (fmt == BookListFormat::TitleAndAuthor) {
-        fmt = BookListFormat::TitleOnly;
-      } else if (fmt == BookListFormat::TitleOnly) {
-        fmt = BookListFormat::Filename;
-      } else {
-        fmt = BookListFormat::TitleAndAuthor;
+  if (!advanced_) {
+    if (index == idx_sort_order_) {
+      if (app_) {
+        BookSortOrder order = (app_->sort_order() == BookSortOrder::Alphabetical) ? BookSortOrder::LastOpened : BookSortOrder::Alphabetical;
+        app_->set_sort_order(order);
+        set_item_value(idx_sort_order_, get_sort_order_value(order));
       }
-      app_->main_menu()->set_list_format(fmt);
-      set_item_value(idx_list_format_, get_list_format_value(fmt));
+      return;
     }
-    app_->save_settings_();
-    return;
-  }
-  if (index == idx_invert_menu_) {
-    if (app_) {
-      bool v = !app_->invert_menu_buttons();
-      app_->set_invert_menu_buttons(v);
-      set_item_value(idx_invert_menu_, get_menu_nav_value(v));
+    if (index == idx_list_format_) {
+      if (app_->main_menu()) {
+        auto fmt = app_->main_menu()->list_format();
+        if (fmt == BookListFormat::TitleAndAuthor) {
+          fmt = BookListFormat::TitleOnly;
+        } else if (fmt == BookListFormat::TitleOnly) {
+          fmt = BookListFormat::Filename;
+        } else {
+          fmt = BookListFormat::TitleAndAuthor;
+        }
+        app_->main_menu()->set_list_format(fmt);
+        set_item_value(idx_list_format_, get_list_format_value(fmt));
+      }
+      app_->save_settings_();
+      return;
     }
-    return;
-  }
-  if (index == idx_invert_bottom_paging_) {
-    if (app_) {
-      bool v = !app_->invert_bottom_paging();
-      app_->set_invert_bottom_paging(v);
-      set_item_value(idx_invert_bottom_paging_, get_bottom_paging_value(v));
+    if (index == idx_invert_menu_) {
+      if (app_) {
+        bool v = !app_->invert_menu_buttons();
+        app_->set_invert_menu_buttons(v);
+        set_item_value(idx_invert_menu_, get_menu_nav_value(v));
+      }
+      return;
     }
-    return;
-  }
-  if (index == idx_invert_side_) {
-    if (app_) {
-      bool v = !app_->invert_side_buttons();
-      app_->set_invert_side_buttons(v);
-      set_item_value(idx_invert_side_, get_side_paging_value(v));
+    if (index == idx_invert_bottom_paging_) {
+      if (app_) {
+        bool v = !app_->invert_bottom_paging();
+        app_->set_invert_bottom_paging(v);
+        set_item_value(idx_invert_bottom_paging_, get_bottom_paging_value(v));
+      }
+      return;
     }
-    return;
-  }
-  if (index == idx_rotate_display_) {
-    if (app_ && buf_) {
-      bool v = !app_->rotate_display();
-      app_->set_rotate_display(v);
-      set_item_value(idx_rotate_display_, get_rotate_display_value(v));
-      buf_->set_rotation(v ? Rotation::Deg0 : Rotation::Deg90);
+    if (index == idx_invert_side_) {
+      if (app_) {
+        bool v = !app_->invert_side_buttons();
+        app_->set_invert_side_buttons(v);
+        set_item_value(idx_invert_side_, get_side_paging_value(v));
+      }
+      return;
     }
-    return;
-  }
-  if (index == idx_menu_font_) {
-    if (app_) {
-      int v = (app_->menu_font_size() + 1) % 3;
-      app_->set_menu_font_size(v);
-      restart();  // rebuilds items with the new font size immediately
+    if (index == idx_rotate_display_) {
+      if (app_ && buf_) {
+        bool v = !app_->rotate_display();
+        app_->set_rotate_display(v);
+        set_item_value(idx_rotate_display_, get_rotate_display_value(v));
+        buf_->set_rotation(v ? Rotation::Deg0 : Rotation::Deg90);
+      }
+      return;
     }
-    return;
-  }
-  if (index == idx_font_) {
-    if (app_ && !sd_fonts_.empty()) {
-      font_sel_idx_ = (font_sel_idx_ + 1) % sd_fonts_.size();
-      app_->set_custom_font_path(sd_fonts_[font_sel_idx_]);
-      set_item_value(idx_font_, get_font_value(sd_fonts_[font_sel_idx_]));
+    if (index == idx_menu_font_) {
+      if (app_) {
+        int v = (app_->menu_font_size() + 1) % 3;
+        app_->set_menu_font_size(v);
+        restart();  // rebuilds items with the new font size immediately
+      }
+      return;
     }
-    return;
-  }
-  if (index == idx_sleep_image_) {
-    if (app_ && !sleep_images_.empty()) {
-      sleep_image_sel_idx_ = (sleep_image_sel_idx_ + 1) % static_cast<int>(sleep_images_.size());
-      app_->set_sleep_image_path(sleep_images_[sleep_image_sel_idx_]);
-      set_item_value(idx_sleep_image_, get_sleep_image_value(sleep_images_[sleep_image_sel_idx_]));
+    if (index == idx_font_) {
+      if (app_ && !sd_fonts_.empty()) {
+        font_sel_idx_ = (font_sel_idx_ + 1) % sd_fonts_.size();
+        app_->set_custom_font_path(sd_fonts_[font_sel_idx_]);
+        set_item_value(idx_font_, get_font_value(sd_fonts_[font_sel_idx_]));
+      }
+      return;
     }
-    return;
+    if (index == idx_sleep_image_) {
+      if (app_ && !sleep_images_.empty()) {
+        sleep_image_sel_idx_ = (sleep_image_sel_idx_ + 1) % static_cast<int>(sleep_images_.size());
+        app_->set_sleep_image_path(sleep_images_[sleep_image_sel_idx_]);
+        set_item_value(idx_sleep_image_, get_sleep_image_value(sleep_images_[sleep_image_sel_idx_]));
+      }
+      return;
+    }
   }
+
 #ifdef ESP_PLATFORM
   if (index == idx_switch_ota_) {
     pending_destructive_ = DestructiveAction::SwitchOta;
@@ -502,6 +551,14 @@ void SettingsScreen::cancel_destructive_confirmation_() {
 void SettingsScreen::on_back() {
   if (pending_destructive_ != DestructiveAction::None) {
     cancel_destructive_confirmation_();
+    return;
+  }
+  if (advanced_) {
+    advanced_ = false;
+    restart();
+    set_selected(idx_advanced_);
+    ensure_visible_();
+    request_redraw();
     return;
   }
   if (app_)

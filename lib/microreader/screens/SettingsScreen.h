@@ -46,6 +46,9 @@ class SettingsScreen final : public ListMenuScreen {
   int idx_grayscale_demo_ = -1;
 #endif
 
+  bool advanced_ = false;
+  int idx_advanced_ = -1;
+  int idx_transfer_ = -1;
   int idx_clear_cache_ = -1;
   int idx_rebuild_index_ = -1;
   int idx_list_format_ = -1;
@@ -73,6 +76,7 @@ class SettingsScreen final : public ListMenuScreen {
   int pending_destructive_index_ = -1;
   std::string pending_destructive_label_;
 
+  void build_advanced_menu_();
   void clear_cache_();
   void cancel_destructive_confirmation_();
 #ifdef ESP_PLATFORM

@@ -50,3 +50,5 @@ test/bench_results.json
 /version.txt
 /sd/.sleep
 /test/build_verify
+/platforms/esp32/wireless_page.inc
+/sdkconfig.esp32c3-qemu

@@ -45,6 +45,12 @@ Books (`.epub`) go anywhere on the SD card — the device scans recursively from
 
 You can copy files directly to the SD card, or transfer them over USB while the device is connected.
 
+### On the reader
+
+On the library screen, select **View: All books** to switch to **Folders**. Open a folder with Select and move up one level with Back. **Filter: All books** toggles **Unread**, which shows books that have never been opened.
+
+While reading, open **Options → Bookmarks** to save the current page. Select a saved bookmark to return to it or remove it. Each book can hold up to 32 bookmarks.
+
 ### Browser Manager
 
 Open [microreader-manager](https://cidvonhighwind.github.io/microreader/) in Chrome, Edge, or Firefox (Web Serial API). Provides a file browser, EPUB/font/sleep-image upload, and auto-reconnects on page refresh.
@@ -72,7 +78,7 @@ The device shows an image when it enters deep sleep. Several images are built in
 
 **Supported formats:** 1 bpp monochrome, 4/8 bpp indexed, 16 bpp RGB565/BGR555, 24 bpp BGR, 32 bpp BGRA. Use 800×480 (landscape) or 480×800 for best quality — other sizes are scaled to fit.
 
-The first time an image is shown it is converted and cached; subsequent sleeps load the cache directly. Clear the cache via **Settings → Clear Cache**.
+The first time an image is shown it is converted and cached; subsequent sleeps load the cache directly. Clear the cache via **Settings → Advanced Settings → Clear Cache**.
 
 Configure in **Settings → Sleep Image**: **Auto** cycles through all images in `.sleep/`; selecting a specific filename pins the device to that image.
 

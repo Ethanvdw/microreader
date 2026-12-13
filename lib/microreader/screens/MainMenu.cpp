@@ -68,7 +68,9 @@ void MainMenu::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& run
   // mutation that changes the logical contents.
   if (cached_generation_ != BookIndex::instance().generation()) {
     cached_generation_ = BookIndex::instance().generation();
+    initial_selection_ = current_book_path();
     populate_list_();
+    ensure_visible_();
     draw_all_(buf, runtime.battery_percentage());
     buf.full_refresh();
   }
@@ -89,8 +91,18 @@ void MainMenu::update(const ButtonState& buttons, DrawBuffer& buf, IRuntime& run
 
 void MainMenu::on_select(int index) {
   if (is_separator(index)) return;
-  if (has_books_dir() && index == count() - 1) {
-    needs_scan_ = true;
+  if (has_books_dir() && index < book_start_()) {
+    if (index == 0) {
+      folders_mode_ = !folders_mode_;
+      folder_.clear();
+    } else if (index == 1) {
+      filter_ = static_cast<Filter>((static_cast<int>(filter_) + 1) % 3);
+    } else {
+      folder_ += folders_[index - kFirstFolder] + "/";
+    }
+    populate_list_();
+    set_selected(index < kFilterDivider ? index : 0);
+    request_redraw();
     return;
   }
   int real = entries_index_for(index);
@@ -107,12 +119,25 @@ void MainMenu::stop() {
     last_selected_path_ = cur;
   }
 
+  { std::vector<std::string> tmp; folders_.swap(tmp); }
   { std::vector<BookEntry> tmp; entries_.swap(tmp); }
   free_items_storage();
   BookIndex::instance().clear_entries();
 }
 
 void MainMenu::on_back() {
+  if (!folder_.empty()) {
+    folder_.pop_back();
+    auto slash = folder_.rfind('/');
+    auto child = folder_.substr(slash == std::string::npos ? 0 : slash + 1);
+    folder_.resize(slash == std::string::npos ? 0 : slash + 1);
+    populate_list_();
+    auto match = std::find(folders_.begin(), folders_.end(), child);
+    set_selected(match == folders_.end() ? 0 : kFirstFolder + static_cast<int>(match - folders_.begin()));
+    ensure_visible_();
+    request_redraw();
+    return;
+  }
   app_->push_screen(ScreenId::Settings);
 }
 
@@ -134,16 +159,32 @@ void MainMenu::scan_directory_(DrawBuffer& buf) {
 int MainMenu::count() const {
   int n = static_cast<int>(entries_.size());
   if (separator_visual_index_ >= 0) ++n;
-  return n + (has_books_dir() ? 1 : 0);
+  return n + book_start_() + (has_books_dir() && entries_.empty() && folders_.empty() ? 1 : 0);
 }
 
 bool MainMenu::is_separator(int index) const {
-  return separator_visual_index_ >= 0 && index == separator_visual_index_;
+  return (has_books_dir() && (index == kFilterDivider ||
+                              (entries_.empty() && folders_.empty() && index == book_start_()))) ||
+         (separator_visual_index_ >= 0 && index == book_start_() + separator_visual_index_);
 }
 
 std::string_view MainMenu::get_item_label(int index) const {
-  if (has_books_dir() && index == count() - 1)
-    return entries_.empty() ? "No books - Refresh library" : "Refresh library";
+  if (has_books_dir()) {
+    if (index == 0) return folders_mode_ ? "View: Folders" : "View: All books";
+    if (index == 1) {
+      switch (filter_) {
+        case Filter::All: return "Filter: All books";
+        case Filter::Unread: return "Filter: Unread";
+        case Filter::CurrentlyReading: return "Filter: Currently reading";
+      }
+    }
+    if (index >= kFirstFolder && index < book_start_()) {
+      label_buf_ = folders_[index - kFirstFolder] + "/";
+      return label_buf_;
+    }
+    if (entries_.empty() && folders_.empty() && index == book_start_())
+      return "No matching books";
+  }
   if (is_separator(index)) return {};
   int real = entries_index_for(index);
   if (real < 0 || real >= static_cast<int>(entries_.size()))
@@ -165,10 +206,34 @@ std::string_view MainMenu::get_item_label(int index) const {
 void MainMenu::populate_list_() {
   clear_items();
   entries_.clear();
+  folders_.clear();
+  subtitle_ = folders_mode_ ? "/" + folder_ : "";
   separator_visual_index_ = -1;
 
   const StringPool& bpool = BookIndex::instance().pool();
+  std::string prefix = books_dir_ ? books_dir_ : "";
+  if (!prefix.empty() && prefix.back() != '/') prefix += '/';
   for (const auto& idx : BookIndex::instance().entries()) {
+    if (filter_ == Filter::Unread && idx.last_open_order) continue;
+    if (filter_ == Filter::CurrentlyReading && (!idx.last_open_order || idx.finished)) continue;
+    auto path = idx.path.view(bpool);
+    if (folders_mode_) {
+      if (path.substr(0, prefix.size()) != prefix) continue;
+      auto relative = path.substr(prefix.size());
+      // The default upload directory is a container for the library.
+      constexpr std::string_view books_prefix = "books/";
+      if (relative.substr(0, books_prefix.size()) == books_prefix)
+        relative.remove_prefix(books_prefix.size());
+      if (relative.substr(0, folder_.size()) != folder_) continue;
+      relative.remove_prefix(folder_.size());
+      auto slash = relative.find('/');
+      if (slash != relative.npos) {
+        auto child = relative.substr(0, slash);
+        if (std::find(folders_.begin(), folders_.end(), child) == folders_.end())
+          folders_.emplace_back(child);
+        continue;
+      }
+    }
     BookEntry e;
     e.path = idx.path.to_string(bpool);
     e.title_ref = idx.title;
@@ -176,6 +241,8 @@ void MainMenu::populate_list_() {
     e.last_open_order = idx.last_open_order;
     entries_.push_back(std::move(e));
   }
+
+  std::sort(folders_.begin(), folders_.end(), ci_less);
 
   if (sort_order_ == BookSortOrder::LastOpened) {
     const auto fmt = list_format_;
@@ -213,6 +280,7 @@ void MainMenu::populate_list_() {
     }
     initial_selection_.clear();
   }
+  if (selected() >= count() || is_separator(selected())) set_selected(0);
 }
 
 }  // namespace microreader

@@ -21,6 +21,9 @@ constexpr const char* ReaderSettings::kFontSizeNames[];
 
 void ReaderOptionsScreen::populate(const TableOfContents& toc, uint16_t current_chapter, uint16_t current_para,
                                    const std::string& fallback_title, int book_progress_pct, int chapter_progress_pct) {
+  bookmarks_open_ = false;
+  bookmark_selected_ = -1;
+  bookmark_message_.clear();
   toc_ = &toc;
   book_title_ = fallback_title;
   chapter_title_ = fallback_title;
@@ -62,6 +65,23 @@ void ReaderOptionsScreen::set_page_links(const std::vector<PageLink>& links,
 }
 
 void ReaderOptionsScreen::on_start() {
+  if (bookmarks_open_) {
+    auto* reader = app_->reader();
+    title_ = "Bookmarks";
+    subtitle_.clear();
+    subtitle2_ = bookmark_message_;
+    if (bookmark_selected_ < 0) {
+      add_item("Add current page");
+      for (size_t i = 0; i < reader->bookmark_count(); ++i)
+        add_item(reader->bookmark_label(i));
+    } else {
+      subtitle_ = reader->bookmark_label(bookmark_selected_);
+      add_item("Go to bookmark");
+      add_item("Remove bookmark");
+    }
+    return;
+  }
+  idx_bookmarks_ = -1;
   set_wrapped_title(book_title_, *buf_);
   subtitle_ = chapter_title_;
 
@@ -78,6 +98,11 @@ void ReaderOptionsScreen::on_start() {
   if (app_ && has_toc) {
     idx_chapters_ = count();
     add_item("Chapters");
+  }
+
+  if (app_ && app_->reader()->can_bookmark()) {
+    idx_bookmarks_ = count();
+    add_item("Bookmarks");
   }
 
   // "Links" on this page — shown only when there are hyperlinks.
@@ -179,7 +204,62 @@ void ReaderOptionsScreen::refresh_items_(int restore_selection) {
   on_start();  // on_start() applies shift correction and calls set_selected().
 }
 
+void ReaderOptionsScreen::redraw_bookmarks_(int selection) {
+  restart();
+  set_selected(selection);
+  ensure_visible_();
+  request_redraw();
+}
+
+void ReaderOptionsScreen::select_bookmark_(int index) {
+  auto* reader = app_->reader();
+  bookmark_message_.clear();
+  if (bookmark_selected_ >= 0) {
+    if (index == 0) {
+      reader->jump_to_bookmark(bookmark_selected_);
+      app_->pop_screen();
+      return;
+    }
+    if (!reader->remove_bookmark(bookmark_selected_)) {
+      bookmark_message_ = "Could not remove bookmark";
+    } else {
+      bookmark_selected_ = -1;
+    }
+  } else if (index == 0) {
+    const bool saved = reader->add_bookmark();
+    bookmark_message_ = saved ? "Page bookmarked" : "Could not add bookmark (limit 32)";
+  } else {
+    bookmark_selected_ = index - 1;
+  }
+  redraw_bookmarks_();
+}
+
+void ReaderOptionsScreen::on_back() {
+  if (!bookmarks_open_) {
+    ListMenuScreen::on_back();
+    return;
+  }
+  bookmark_message_.clear();
+  if (bookmark_selected_ >= 0) {
+    const int previous = bookmark_selected_ + 1;
+    bookmark_selected_ = -1;
+    redraw_bookmarks_(previous);
+  } else {
+    bookmarks_open_ = false;
+    redraw_bookmarks_(idx_bookmarks_);
+  }
+}
+
 void ReaderOptionsScreen::on_select(int index) {
+  if (bookmarks_open_) {
+    select_bookmark_(index);
+    return;
+  }
+  if (index == idx_bookmarks_) {
+    bookmarks_open_ = true;
+    redraw_bookmarks_();
+    return;
+  }
   if (!settings_) {
     if (index == idx_chapters_) {
       app_->push_screen(ScreenId::ChapterSelect);

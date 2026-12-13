@@ -41,7 +41,7 @@ idf_component_register(
     SRCS ${app_sources} ${lib_sources} ${CMAKE_CURRENT_LIST_DIR}/miniz_wrapper.cpp
          ${CMAKE_CURRENT_LIST_DIR}/assets_embedded.S
     INCLUDE_DIRS "." "${CMAKE_CURRENT_LIST_DIR}/../../lib" "${MINIZ_DIR}"
-    REQUIRES fatfs driver wear_levelling)
+    REQUIRES fatfs driver wear_levelling esp_wifi esp_http_server esp_netif nvs_flash)
 
 # IDF 5.x adds -Wno-old-style-declaration (C-only) globally; GCC -Werror rejects
 # it when compiling C++ files. Remove both flags from the entire IDF build so that:
@@ -53,3 +53,9 @@ idf_build_set_property(COMPILE_OPTIONS "${compile_opts}")
 
 
 
+
+if(NOT CMAKE_CXX_FLAGS MATCHES "QEMU_BUILD")
+    set(QR_DIR ${CMAKE_CURRENT_LIST_DIR}/../../third_party/qrcodegen)
+    target_sources(${COMPONENT_LIB} PRIVATE ${QR_DIR}/qrcodegen.c)
+    target_include_directories(${COMPONENT_LIB} PRIVATE ${QR_DIR})
+endif()

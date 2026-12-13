@@ -114,16 +114,27 @@ class MainMenu final : public ListMenuScreen {
   };
   std::vector<BookEntry> entries_;
   mutable std::string label_buf_;
+  bool folders_mode_ = false;
+  enum class Filter { All, Unread, CurrentlyReading };
+  Filter filter_ = Filter::All;
+  std::string folder_;
+  std::vector<std::string> folders_;
+  static constexpr int kFilterDivider = 2;
+  static constexpr int kFirstFolder = kFilterDivider + 1;
+  int book_start_() const { return has_books_dir() ? kFirstFolder + static_cast<int>(folders_.size()) : 0; }
+
   int separator_visual_index_ = -1;
 
   int entries_index_for(int visual) const {
+    if (visual < book_start_()) return -1;
+    visual -= book_start_();
     if (separator_visual_index_ < 0 || visual < separator_visual_index_) return visual;
     return visual - 1;
   }
 
   int visual_for_entries(int real) const {
-    if (separator_visual_index_ < 0 || real < separator_visual_index_) return real;
-    return real + 1;
+    if (separator_visual_index_ < 0 || real < separator_visual_index_) return book_start_() + real;
+    return book_start_() + real + 1;
   }
 
   void scan_directory_(DrawBuffer& buf);

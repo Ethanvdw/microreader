@@ -34,3 +34,15 @@ _binary_assets_bin_end:
 with open(asm_path, "w") as f:
     f.write(asm)
 print(f"[generate_assets] assets_embedded.S written (blob md5={blob_hash})")
+
+# Keep the local web manager in flash. PlatformIO compiles through SCons,
+# so CMake's target_add_binary_data generated assembly is unavailable here.
+if env.subst("$PIOENV") == "esp32c3":
+    import gzip
+    from pathlib import Path
+
+    page = gzip.compress((Path(esp32_dir) / "wireless.html").read_bytes(), mtime=0)
+    header = Path(esp32_dir) / "wireless_page.inc"
+    content = ",\n".join(", ".join(map(str, page[i:i+24])) for i in range(0, len(page), 24))
+    if not header.exists() or header.read_text() != content:
+        header.write_text(content)

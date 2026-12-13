@@ -76,6 +76,10 @@ class Application {
     return font_manager_;
   }
 
+  void set_transfer_fn(std::function<void()> fn) { transfer_fn_ = std::move(fn); }
+  bool can_transfer() const { return static_cast<bool>(transfer_fn_); }
+  void transfer() { if (transfer_fn_) transfer_fn_(); }
+
   // Optional callback for "Invalidate Font" in the Settings menu (ESP32 only).
   void set_invalidate_font_fn(std::function<void()> fn) {
     invalidate_font_fn_ = std::move(fn);
@@ -273,6 +277,7 @@ class Application {
 
   const BitmapFontSet* reader_font_ = nullptr;
   FontManager* font_manager_ = nullptr;
+  std::function<void()> transfer_fn_;
   std::function<void()> invalidate_font_fn_;
 
   IScreen* screen_for_(ScreenId id);

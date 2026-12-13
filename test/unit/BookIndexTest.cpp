@@ -21,6 +21,8 @@
 #include "ScreenshotDisplay.h"
 #include "TestBooks.h"
 #include "microreader/content/BookIndex.h"
+#include "microreader/content/Transfer.h"
+#include "microreader/content/Book.h"
 #include "microreader/display/DrawBuffer.h"
 
 namespace fs = std::filesystem;
@@ -474,4 +476,54 @@ TEST_F(BookIndexTest, ConcurrentOps_SequenceConsistent) {
   EXPECT_NE(find_by_path("/sdcard/books/seed1_renamed.epub"), nullptr);
   EXPECT_EQ(find_by_path("/sdcard/books/seed1.epub"), nullptr);
   EXPECT_EQ(find_by_path("/sdcard/books/seed2.epub"), nullptr);
+}
+
+TEST(TransferTest, AllowsOnlyVisibleSdPaths) {
+  for (auto path : {"/", "/books/Vol. 1.epub", "/Été/読書.EPUB", "/A & B/100%.epub"})
+    EXPECT_TRUE(allowed_path(path)) << path;
+  for (auto path : {"", "books", "//", "/books/", "/books//a", "/../a", "/a/./b", "/.microreader",
+                    "/FoNts/a.epub", "/.sleep", "/System Volume Information", "/a\\b", "/x:y", "/x.",
+                    "/x ", "/a\nb", "/a|b", "/a\"b", "/$RECYCLE.BIN"})
+    EXPECT_FALSE(allowed_path(path)) << path;
+  EXPECT_FALSE(allowed_path(std::string("/a\0b", 4)));
+  EXPECT_FALSE(allowed_path("/" + std::string(247, 'x')));
+}
+
+TEST(TransferTest, CacheSeparatesBooksWithTheSameFilename) {
+  EXPECT_NE(cache_key("/sdcard/A/book.epub"), cache_key("/sdcard/B/book.epub"));
+  EXPECT_EQ(cache_key("/sdcard/A/book.epub"), cache_key("/sdcard/A/book.epub"));
+  EXPECT_EQ(cache_key("/sdcard/A/book.epub").size(), 19u);
+}
+
+TEST_F(BookIndexTest, WirelessImportMoveAndDelete) {
+  auto& index = BookIndex::instance();
+  auto staged = temp_dir_ / "wireless.part";
+  fs::copy_file(fs::path(TEST_FIXTURES_DIR) / "basic.epub", staged);
+  Book book;
+  ASSERT_EQ(book.open(staged.string().c_str(), buf_.scratch_buf1(), buf_.scratch_buf2(), false), EpubError::Ok);
+  auto meta = book.metadata();
+  book.close();
+  const std::string original = "/sdcard/first.epub", moved = "/sdcard/books/second.epub";
+  ASSERT_TRUE(index.index_metadata(original, index_path_, meta.title, meta.author.value_or("")));
+  index.set_last_opened(original, 42);
+  ASSERT_TRUE(index.rename_in_place(original, moved, index_path_));
+  index.clear_entries();
+  ASSERT_TRUE(index.load(index_path_));
+  ASSERT_NE(find_by_path(moved), nullptr);
+  EXPECT_EQ(find_by_path(moved)->last_open_order, 42u);
+  EXPECT_EQ(find_by_path(moved)->title.view(index.pool()), meta.title);
+  EXPECT_EQ(find_by_path(original), nullptr);
+  ASSERT_TRUE(index.remove_path(moved, index_path_));
+  ASSERT_TRUE(index.load(index_path_));
+  EXPECT_TRUE(index.entries().empty());
+}
+
+TEST_F(BookIndexTest, RecoversIndexWhenPowerLostDuringReplacement) {
+  auto& index = BookIndex::instance();
+  ASSERT_TRUE(index.index_metadata("/sdcard/a.epub", index_path_, "A", "Author"));
+  fs::rename(index_path_, index_path_ + ".mr-bak");
+  index.clear_entries();
+  ASSERT_TRUE(index.load(index_path_));
+  EXPECT_NE(find_by_path("/sdcard/a.epub"), nullptr);
+  EXPECT_TRUE(fs::exists(index_path_));
 }

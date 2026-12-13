@@ -11,6 +11,7 @@
 #include "../HeapLog.h"
 #include "../display/DrawBuffer.h"
 #include "Book.h"
+#include "../RecoverableFile.h"
 
 #ifdef ESP_PLATFORM
 #include <dirent.h>
@@ -61,6 +62,7 @@ bool BookIndex::add_entry(std::string_view path, std::string_view title, std::st
 }
 
 bool BookIndex::load(const std::string& index_file) {
+  if (!recover_file(index_file)) return false;
   FILE* f = std::fopen(index_file.c_str(), "rb");
   if (!f)
     return false;
@@ -106,7 +108,7 @@ bool BookIndex::load(const std::string& index_file) {
       continue;
     *sep2 = '\0';
 
-    // Optional 4th field: last_open_order
+    // Optional fields: last_open_order and finished
     uint32_t order = 0;
     char* sep3 = std::strchr(sep2 + 1, '|');
     if (sep3) {
@@ -114,6 +116,8 @@ bool BookIndex::load(const std::string& index_file) {
       order = static_cast<uint32_t>(std::strtoul(sep3 + 1, nullptr, 10));
     }
     add_entry(line, sep1 + 1, sep2 + 1, order);
+    const char* finished = sep3 ? std::strchr(sep3 + 1, '|') : nullptr;
+    entries_.back().finished = finished && std::strcmp(finished + 1, "1") == 0;
   }
 
   std::fclose(f);
@@ -121,7 +125,8 @@ bool BookIndex::load(const std::string& index_file) {
 }
 
 bool BookIndex::save(const std::string& index_file) const {
-  FILE* f = std::fopen(index_file.c_str(), "wb");
+  const auto staged = index_file + ".mr-part";
+  FILE* f = std::fopen(staged.c_str(), "wb");
   if (!f)
     return false;
 
@@ -131,12 +136,13 @@ bool BookIndex::save(const std::string& index_file) const {
     auto path_v = entry.path.view(pool_);
     auto title_v = entry.title.view(pool_);
     auto author_v = entry.author.view(pool_);
-    std::fprintf(f, "%.*s|%.*s|%.*s|%u\n", static_cast<int>(path_v.size()), path_v.data(),
+    std::fprintf(f, "%.*s|%.*s|%.*s|%u|%u\n", static_cast<int>(path_v.size()), path_v.data(),
                  static_cast<int>(title_v.size()), title_v.data(), static_cast<int>(author_v.size()), author_v.data(),
-                 static_cast<unsigned>(entry.last_open_order));
+                 static_cast<unsigned>(entry.last_open_order), unsigned(entry.finished));
   }
-  std::fclose(f);
-  return true;
+  if (close_written_file(f) && commit_file(staged, index_file)) return true;
+  std::remove(staged.c_str());
+  return false;
 }
 
 void BookIndex::clear_entries() {
@@ -161,10 +167,14 @@ bool BookIndex::index_file(const std::string& path, const std::string& index_pat
     return false;
   }
   auto meta = book.metadata();
-  const std::string author = meta.author.value_or("");
+  return index_metadata(path, index_path, meta.title, meta.author.value_or(""));
+}
+
+bool BookIndex::index_metadata(const std::string& path, const std::string& index_path,
+                               std::string_view title, std::string_view author) {
   ensure_loaded_(index_path);
   remove_entry(path);
-  add_entry(path, meta.title, author);
+  add_entry(path, title, author);
   MR_LOGI("index", "index_file: added '%s' (entries=%zu)", path.c_str(), entries_.size());
   ++generation_;
   return save(index_path);
@@ -213,11 +223,37 @@ void BookIndex::set_last_opened(std::string_view path, uint32_t order) {
   }
 }
 
+bool BookIndex::mark_finished(std::string_view path, const std::string& index_path) {
+  const bool reload = entries_.empty();
+  ensure_loaded_(index_path);
+  bool saved = false;
+  for (auto& entry : entries_) {
+    if (entry.path.view(pool_) != path) continue;
+    if (entry.finished) {
+      saved = true;
+    } else {
+      entry.finished = true;
+      saved = save(index_path);
+      entry.finished = saved;
+      if (saved) ++generation_;
+    }
+    break;
+  }
+  if (reload) clear_entries();
+  return saved;
+}
+
 void BookIndex::build_index(const std::string& root_dir, DrawBuffer& buf) {
-  std::vector<std::pair<std::string, uint32_t>> old_orders;
+  struct ReadingState {
+    std::string key;
+    uint32_t order;
+    bool finished;
+  };
+  std::vector<ReadingState> old_orders;
   for (const auto& e : entries_)
     if (e.last_open_order > 0)
-      old_orders.emplace_back(e.title.to_string(pool_) + '\x01' + e.author.to_string(pool_), e.last_open_order);
+      old_orders.push_back({e.title.to_string(pool_) + '\x01' + e.author.to_string(pool_),
+                            e.last_open_order, e.finished});
 
   entries_.clear();
   pool_.reset();
@@ -241,8 +277,9 @@ void BookIndex::build_index(const std::string& root_dir, DrawBuffer& buf) {
       add_entry(path, meta.title, author);
       const std::string key = std::string(meta.title) + '\x01' + author;
       for (const auto& old : old_orders) {
-        if (old.first == key) {
-          entries_.back().last_open_order = old.second;
+        if (old.key == key) {
+          entries_.back().last_open_order = old.order;
+          entries_.back().finished = old.finished;
           break;
         }
       }

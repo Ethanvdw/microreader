@@ -14,6 +14,7 @@ struct BookIndexEntry {
   StringRef path{};
   StringRef title{};
   StringRef author{};
+  bool finished = false;
   uint32_t last_open_order = 0;  // 0 = never opened; higher = more recently opened
 };
 
@@ -46,12 +47,18 @@ class BookIndex {
   // Updates in-memory entry only; call save() to persist.
   void set_last_opened(std::string_view path, uint32_t order);
 
+  bool mark_finished(std::string_view path, const std::string& index_path);
+
   // No-op if not found. Call save() to persist.
   void remove_entry(std::string_view path);
 
   // Open path as an EPUB, upsert its index entry, and save to index_path.
   // Reloads from disk first if entries_ is empty, to avoid truncating the .dat.
   bool index_file(const std::string& path, const std::string& index_path, DrawBuffer& buf);
+
+  // Use metadata read from a staged upload before its final rename.
+  bool index_metadata(const std::string& path, const std::string& index_path,
+                      std::string_view title, std::string_view author);
 
   // Remove path's entry and save to index_path. No-op (returns true) if not indexed.
   // Reloads from disk first if entries_ is empty.

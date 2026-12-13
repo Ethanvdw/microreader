@@ -17,6 +17,7 @@
 #include "ScreenshotDisplay.h"
 #include "TestBooks.h"
 #include "microreader/Application.h"
+#include "microreader/content/BookIndex.h"
 #include "microreader/Runtime.h"
 #include "microreader/display/DrawBuffer.h"
 #include "microreader/screens/LinksScreen.h"
@@ -57,7 +58,7 @@ class ReaderScreenLinkNavTest : public ::testing::Test {
   void SetUp() override {
     screen_.set_app(&app_);
     data_dir_ = fs::temp_directory_path() / "reader_link_nav_test";
-    fs::create_directories(data_dir_);
+    fs::create_directories(data_dir_ / "data");
     screen_.set_data_dir(data_dir_.string());
   }
 
@@ -184,4 +185,82 @@ TEST_F(ReaderScreenLinkNavTest, Ohler_FootnoteBacklink) {
   ASSERT_TRUE(nav.resolved) << "Footnote back-link did not resolve";
   EXPECT_EQ(nav.chapter, 4u) << "content-5.xhtml is spine[4]";
   EXPECT_EQ(nav.para, 6u) << "note_1 anchor is paragraph 6";
+}
+
+TEST_F(ReaderScreenLinkNavTest, BookmarksPersistAcrossReopeningAndJumpToSavedChapter) {
+  const std::string path = (fs::path(TEST_FIXTURES_DIR) / "multi_chapter.epub").string();
+  ASSERT_TRUE(open_book(path));
+  ASSERT_TRUE(screen_.add_bookmark());
+  ASSERT_TRUE(screen_.add_bookmark());
+  EXPECT_EQ(screen_.bookmark_count(), 1u);
+  ASSERT_TRUE(navigate_to_chapter(1));
+  ASSERT_TRUE(screen_.add_bookmark());
+  screen_.stop();
+
+  ASSERT_TRUE(open_book(path));
+  ASSERT_EQ(screen_.bookmark_count(), 2u);
+  screen_.jump_to_bookmark(0);
+  screen_.resume(buf_, runtime_);
+  EXPECT_EQ(screen_.current_chapter_index(), 0u);
+  ASSERT_TRUE(screen_.remove_bookmark(0));
+  screen_.stop();
+
+  ASSERT_TRUE(open_book(path));
+  ASSERT_EQ(screen_.bookmark_count(), 1u);
+  screen_.jump_to_bookmark(0);
+  screen_.resume(buf_, runtime_);
+  EXPECT_EQ(screen_.current_chapter_index(), 1u);
+}
+
+TEST_F(ReaderScreenLinkNavTest, LibraryBrowsesNestedFoldersAndFiltersUnreadBooks) {
+  app_.set_books_dir("/sdcard");
+  const std::string data_path = data_dir_.string();
+  app_.set_data_dir(data_path.c_str());
+  auto& index = BookIndex::instance();
+  index.clear_entries();
+  index.add_entry("/sdcard/fiction/read.epub", "Read", "", 1);
+  index.add_entry("/sdcard/books/fiction/scifi/unread.epub", "Unread", "");
+  index.add_entry("/sdcard/books/root.epub", "Root", "", 2);
+  ASSERT_TRUE(index.save((data_dir_ / "book_index.dat").string()));
+  ASSERT_TRUE(index.mark_finished("/sdcard/books/root.epub", (data_dir_ / "book_index.dat").string()));
+  auto* menu = app_.main_menu();
+  menu->set_app(&app_);
+  menu->start(buf_, runtime_);
+  auto press = [&](Button button) {
+    ButtonState state;
+    state.press_history_count = 1;
+    state.press_history[0] = static_cast<uint8_t>(button);
+    menu->update(state, buf_, runtime_);
+  };
+  EXPECT_EQ(menu->get_item_label(0), "View: All books");
+  EXPECT_TRUE(menu->is_separator(2));
+  press(Button::Button1);
+  EXPECT_EQ(menu->get_item_label(3), "fiction/");
+  EXPECT_EQ(menu->get_item_label(4), "Root");
+
+  press(Button::Down);
+  press(Button::Button1);
+  EXPECT_EQ(menu->get_item_label(1), "Filter: Unread");
+  EXPECT_EQ(menu->get_item_label(3), "fiction/");
+  EXPECT_EQ(menu->count(), 4);
+  press(Button::Down);
+  press(Button::Button1);
+  EXPECT_EQ(menu->get_item_label(3), "scifi/");
+  press(Button::Down);
+  press(Button::Down);
+  press(Button::Button1);
+  EXPECT_EQ(menu->get_item_label(3), "Unread");
+  press(Button::Button0);
+  EXPECT_EQ(menu->get_item_label(3), "scifi/");
+  press(Button::Button0);
+  EXPECT_EQ(menu->get_item_label(3), "fiction/");
+  press(Button::Up);
+  press(Button::Button1);
+  EXPECT_EQ(menu->get_item_label(1), "Filter: Currently reading");
+  EXPECT_EQ(menu->get_item_label(3), "fiction/");
+  EXPECT_EQ(menu->count(), 4);
+  press(Button::Down);
+  press(Button::Button1);
+  EXPECT_EQ(menu->get_item_label(3), "Read");
+  menu->stop();
 }
