@@ -726,7 +726,9 @@ static uint16_t build_page_items(PageContent& page, std::vector<TextLayout::Page
           if (!cur_lp_ptr->inline_img.promoted && cur_lp_ptr->inline_img.has_image &&
               cur_lp_ptr->inline_img.width > 0 && cur_lp_ptr->inline_img.height > 0) {
             uint16_t bl_y = y + item.baseline;
-            uint16_t img_y = bl_y >= cur_lp_ptr->inline_img.height ? bl_y - cur_lp_ptr->inline_img.height : 0;
+            uint16_t img_y = bl_y >= cur_lp_ptr->inline_img.height
+                                 ? bl_y - cur_lp_ptr->inline_img.height
+                                 : y;
             ti.inline_image = PageImageItem{item.para_idx,
                                             cur_lp_ptr->inline_img.key,
                                             cur_lp_ptr->inline_img.width,
@@ -891,7 +893,7 @@ static void spread_text_items(PageContent& page, const PageOptions& opts, const 
     if (PageTextItem* ti = std::get_if<PageTextItem>(&ci); ti && ti->inline_image.has_value()) {
       auto& img = *ti->inline_image;
       uint16_t bl_y = ti->y_offset + ti->baseline;
-      img.y_offset = bl_y >= img.height ? bl_y - img.height : 0;
+      img.y_offset = bl_y >= img.height ? bl_y - img.height : ti->y_offset;
     }
   }
 }

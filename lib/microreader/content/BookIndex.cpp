@@ -35,6 +35,9 @@ BookIndex& BookIndex::instance() {
 
 bool BookIndex::is_book_path(const char* path) {
   if (!path) return false;
+  static constexpr char kSdcardPrefix[] = "/sdcard/";
+  if (std::strncmp(path, kSdcardPrefix, sizeof(kSdcardPrefix) - 1) != 0)
+    return false;
   const char* slash = std::strrchr(path, '/');
   const char* name = slash ? slash + 1 : path;
   const size_t name_len = std::strlen(name);
@@ -67,17 +70,18 @@ bool BookIndex::load(const std::string& index_file) {
 
   char line[1024];
   bool first_line = true;
-  bool needs_rebuild = false;
   while (std::fgets(line, sizeof(line), f)) {
     if (first_line) {
       first_line = false;
       if (std::strncmp(line, "#microreader-index v", 20) == 0) {
         uint32_t v = static_cast<uint32_t>(std::strtoul(line + 20, nullptr, 10));
-        if (v != INDEX_FORMAT_VERSION)
-          needs_rebuild = true;
+        if (v != INDEX_FORMAT_VERSION) {
+          entries_.clear();
+          pool_.reset();
+          std::fclose(f);
+          return false;
+        }
         continue;
-      } else {
-        needs_rebuild = true;
       }
     }
 
@@ -113,8 +117,6 @@ bool BookIndex::load(const std::string& index_file) {
   }
 
   std::fclose(f);
-  if (needs_rebuild)
-    return false;
   return true;
 }
 

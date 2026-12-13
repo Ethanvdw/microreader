@@ -1363,13 +1363,13 @@ TEST(PageLayout, InlineImageDoesNotIntersectPreviousTextLines) {
   auto page = TextLayout(font8, opts, src, PagePosition(0, 0)).layout();
 
   // Find the text item for paragraph 1 (which has the inline image)
-  const PageTextItem* inline_para = nullptr;
+  std::optional<PageTextItem> inline_para;
   for (const auto& ti : page.text_items())
     if (ti.paragraph_index == 1 && ti.line_index == 0) {
-      inline_para = &ti;
+      inline_para = ti;
       break;
     }
-  ASSERT_NE(inline_para, nullptr);
+  ASSERT_TRUE(inline_para.has_value());
   ASSERT_TRUE(inline_para->inline_image.has_value());
   const auto img = inline_para->inline_image.value();
   uint16_t img_top = img.y_offset;

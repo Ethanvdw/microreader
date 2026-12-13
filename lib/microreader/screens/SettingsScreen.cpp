@@ -94,6 +94,9 @@ static std::string get_font_value(const std::string& font_path) {
 void SettingsScreen::on_start() {
   title_ = "Settings";
   subtitle_ = MICROREADER_VERSION;
+  pending_destructive_ = DestructiveAction::None;
+  pending_destructive_index_ = -1;
+  pending_destructive_label_.clear();
 
   sd_fonts_.clear();
   sd_fonts_.push_back("Bookerly");
@@ -273,6 +276,75 @@ void SettingsScreen::on_start() {
 }
 
 void SettingsScreen::on_select(int index) {
+  if (pending_destructive_ != DestructiveAction::None) {
+    if (index == pending_destructive_index_) {
+      if (pending_destructive_ == DestructiveAction::RebuildSpiffs) {
+#ifdef ESP_PLATFORM
+        pending_destructive_ = DestructiveAction::None;
+        pending_destructive_index_ = -1;
+        // Rebuild partition and restart.
+        const esp_partition_t* part =
+            esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
+        if (part) {
+          buf_->sync_bw_ram();
+          buf_->show_loading("Erasing...", 0);
+          static constexpr size_t kDictSize = TINFL_LZ_DICT_SIZE;
+          static constexpr size_t kDecompSize = 11264;
+          static constexpr size_t kWriteSize = 4096;
+          uint8_t* work = static_cast<uint8_t*>(malloc(kDecompSize + kDictSize + kWriteSize));
+          if (work) {
+            esp_partition_erase_range(part, 0, part->size);
+            buf_->show_loading("Writing...", 50);
+            auto* decomp = reinterpret_cast<tinfl_decompressor*>(work);
+            uint8_t* dict = work + kDecompSize;
+            uint8_t* wbuf = work + kDecompSize + kDictSize;
+            tinfl_init(decomp);
+            const uint8_t* in_ptr = kSpiffsImage;
+            size_t in_left = kSpiffsImageSize;
+            size_t flash_offset = 0;
+            size_t dict_ofs = 0;
+            tinfl_status status = TINFL_STATUS_HAS_MORE_OUTPUT;
+            while (status == TINFL_STATUS_HAS_MORE_OUTPUT || status == TINFL_STATUS_NEEDS_MORE_INPUT) {
+              size_t in_sz = in_left;
+              size_t out_sz = kDictSize - dict_ofs;
+              mz_uint32 flags = TINFL_FLAG_PARSE_ZLIB_HEADER;
+              if (in_left > in_sz)
+                flags |= TINFL_FLAG_HAS_MORE_INPUT;
+              status = tinfl_decompress(decomp, in_ptr, &in_sz, dict, dict + dict_ofs, &out_sz, flags);
+              in_ptr += in_sz;
+              in_left -= in_sz;
+              size_t produced = out_sz;
+              size_t write_ofs = 0;
+              while (write_ofs < produced) {
+                size_t chunk = produced - write_ofs;
+                if (chunk > kWriteSize)
+                  chunk = kWriteSize;
+                memcpy(wbuf, dict + dict_ofs + write_ofs, chunk);
+                esp_partition_write(part, flash_offset, wbuf, chunk);
+                flash_offset += chunk;
+                write_ofs += chunk;
+              }
+              dict_ofs = (dict_ofs + produced) & (kDictSize - 1);
+              if (status <= TINFL_STATUS_DONE)
+                break;
+            }
+            free(work);
+            buf_->show_loading("Done!", 100);
+          }
+        }
+        esp_restart();
+#endif
+      } else if (pending_destructive_ == DestructiveAction::SwitchOta) {
+#ifdef ESP_PLATFORM
+        pending_destructive_ = DestructiveAction::None;
+        pending_destructive_index_ = -1;
+        switch_ota_partition_();
+#endif
+      }
+      return;
+    }
+    cancel_destructive_confirmation_();
+  }
 #ifdef MICROREADER_ENABLE_DEMOS
   if (index == idx_bouncing_ball_) {
     app_->push_screen(ScreenId::BouncingBall);
@@ -388,7 +460,11 @@ void SettingsScreen::on_select(int index) {
   }
 #ifdef ESP_PLATFORM
   if (index == idx_switch_ota_) {
-    switch_ota_partition_();
+    pending_destructive_ = DestructiveAction::SwitchOta;
+    pending_destructive_index_ = index;
+    pending_destructive_label_ = get_item_label(index);
+    set_item_label(index, "Confirm switch partition?");
+    request_redraw();
     return;
   }
   if (index == idx_invalidate_font_) {
@@ -403,65 +479,33 @@ void SettingsScreen::on_select(int index) {
     return;
   }
   if (index == idx_spiffs_) {
-    const esp_partition_t* part =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
-
-    if (part) {
-      buf_->sync_bw_ram();
-      buf_->show_loading("Erasing...", 0);
-
-      static constexpr size_t kDictSize = TINFL_LZ_DICT_SIZE;
-      static constexpr size_t kDecompSize = 11264;
-      static constexpr size_t kWriteSize = 4096;
-      uint8_t* work = static_cast<uint8_t*>(malloc(kDecompSize + kDictSize + kWriteSize));
-      if (work) {
-        esp_partition_erase_range(part, 0, part->size);
-
-        if (buf_)
-          buf_->show_loading("Writing...", 50);
-
-        auto* decomp = reinterpret_cast<tinfl_decompressor*>(work);
-        uint8_t* dict = work + kDecompSize;
-        uint8_t* wbuf = work + kDecompSize + kDictSize;
-        tinfl_init(decomp);
-        const uint8_t* in_ptr = kSpiffsImage;
-        size_t in_left = kSpiffsImageSize;
-        size_t flash_offset = 0;
-        size_t dict_ofs = 0;
-        tinfl_status status = TINFL_STATUS_HAS_MORE_OUTPUT;
-        while (status == TINFL_STATUS_HAS_MORE_OUTPUT || status == TINFL_STATUS_NEEDS_MORE_INPUT) {
-          size_t in_sz = in_left;
-          size_t out_sz = kDictSize - dict_ofs;
-          mz_uint32 flags = TINFL_FLAG_PARSE_ZLIB_HEADER;
-          if (in_left > in_sz)
-            flags |= TINFL_FLAG_HAS_MORE_INPUT;
-          status = tinfl_decompress(decomp, in_ptr, &in_sz, dict, dict + dict_ofs, &out_sz, flags);
-          in_ptr += in_sz;
-          in_left -= in_sz;
-          size_t produced = out_sz;
-          size_t write_ofs = 0;
-          while (write_ofs < produced) {
-            size_t chunk = produced - write_ofs;
-            if (chunk > kWriteSize)
-              chunk = kWriteSize;
-            memcpy(wbuf, dict + dict_ofs + write_ofs, chunk);
-            esp_partition_write(part, flash_offset, wbuf, chunk);
-            flash_offset += chunk;
-            write_ofs += chunk;
-          }
-          dict_ofs = (dict_ofs + produced) & (kDictSize - 1);
-          if (status <= TINFL_STATUS_DONE)
-            break;
-        }
-        free(work);
-
-        buf_->show_loading("Done!", 100);
-      }
-    }
-    esp_restart();
+    pending_destructive_ = DestructiveAction::RebuildSpiffs;
+    pending_destructive_index_ = index;
+    pending_destructive_label_ = get_item_label(index);
+    set_item_label(index, "Confirm rebuild SPIFFS?");
+    request_redraw();
+    return;
   }
 #endif
   return;
+}
+
+void SettingsScreen::cancel_destructive_confirmation_() {
+  if (pending_destructive_index_ >= 0 && !pending_destructive_label_.empty())
+    set_item_label(pending_destructive_index_, pending_destructive_label_);
+  pending_destructive_ = DestructiveAction::None;
+  pending_destructive_index_ = -1;
+  pending_destructive_label_.clear();
+  request_redraw();
+}
+
+void SettingsScreen::on_back() {
+  if (pending_destructive_ != DestructiveAction::None) {
+    cancel_destructive_confirmation_();
+    return;
+  }
+  if (app_)
+    app_->pop_screen();
 }
 
 #ifdef ESP_PLATFORM

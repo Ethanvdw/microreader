@@ -338,6 +338,26 @@ void ReaderScreen::start(DrawBuffer& buf, IRuntime& runtime) {
     if (err != EpubError::Ok || book_.chapter_count() == 0) {
       MR_LOGI("reader", "epub open failed: err=%d chapters=%u", (int)err, (unsigned)book_.chapter_count());
       open_ok_ = false;
+      switch (err) {
+        case EpubError::ContainerMissing:
+          open_error = "Invalid EPUB - missing container";
+          break;
+        case EpubError::ContentOpfMissing:
+          open_error = "Invalid EPUB - missing package";
+          break;
+        case EpubError::InvalidData:
+          open_error = "Invalid EPUB data";
+          break;
+        case EpubError::ZipError:
+          open_error = "Could not read EPUB archive";
+          break;
+        case EpubError::XmlError:
+          open_error = "Could not read EPUB XML";
+          break;
+        default:
+          open_error = "EPUB has no chapters";
+          break;
+      }
       goto show_error;
     }
 
@@ -1033,11 +1053,19 @@ bool ReaderScreen::prev_page_() {
   if (page_pos_ == PagePosition{0, 0}) {
     if (chapter_idx_ > 0) {
       load_chapter_(chapter_idx_ - 1);
-      // Jump to the last page of the previous chapter using backward layout.
-      const uint16_t end_para = static_cast<uint16_t>(chapter_src_->paragraph_count());
-      layout_engine_.set_position(PagePosition{end_para, 0});
-      auto pc = layout_engine_.layout_backward();
-      page_pos_ = pc.start;
+      // Paginate forward to the last page. Backward layout can produce a
+      // different short last page from the same chapter end.
+      layout_engine_.set_position(PagePosition{0, 0});
+      PageContent last;
+      for (int guard = 0; guard < 10000; ++guard) {
+        last = layout_engine_.layout();
+        if (last.at_chapter_end)
+          break;
+        if (last.end == layout_engine_.position())
+          break;
+        layout_engine_.set_position(last.end);
+      }
+      page_pos_ = last.start;
       return true;
     }
     return false;

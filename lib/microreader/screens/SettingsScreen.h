@@ -35,6 +35,7 @@ class SettingsScreen final : public ListMenuScreen {
  protected:
   void on_start() override;
   void on_select(int index) override;
+  void on_back() override;
 
  private:
   const char* data_dir_ = nullptr;
@@ -67,8 +68,13 @@ class SettingsScreen final : public ListMenuScreen {
   int toast_idx_ = -1;
   std::string toast_original_label_;
   int toast_frames_ = 0;
+  enum class DestructiveAction { None, RebuildSpiffs, SwitchOta };
+  DestructiveAction pending_destructive_ = DestructiveAction::None;
+  int pending_destructive_index_ = -1;
+  std::string pending_destructive_label_;
 
   void clear_cache_();
+  void cancel_destructive_confirmation_();
 #ifdef ESP_PLATFORM
   void switch_ota_partition_();
 #endif
