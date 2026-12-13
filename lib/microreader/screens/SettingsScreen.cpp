@@ -26,69 +26,69 @@
 
 namespace microreader {
 
-static std::string get_menu_nav_label(bool inverted) {
-  return std::string("Menu Nav: ") + (inverted ? "Right=Down" : "Right=Up");
+static const char* get_menu_nav_value(bool inverted) {
+  return inverted ? "Right=Down" : "Right=Up";
 }
 
-static std::string get_bottom_paging_label(bool inverted) {
-  return std::string("Bottom Paging: ") + (inverted ? "Right=Prev" : "Right=Next");
+static const char* get_bottom_paging_value(bool inverted) {
+  return inverted ? "Right=Prev" : "Right=Next";
 }
 
-static std::string get_side_paging_label(bool inverted) {
-  return std::string("Side Paging: ") + (inverted ? "Top=Prev" : "Top=Next");
+static const char* get_side_paging_value(bool inverted) {
+  return inverted ? "Top=Prev" : "Top=Next";
 }
 
-static std::string get_sort_order_label(BookSortOrder order) {
-  return std::string("Sort: ") + (order == BookSortOrder::LastOpened ? "Last Opened" : "Alphabetical");
+static const char* get_sort_order_value(BookSortOrder order) {
+  return order == BookSortOrder::LastOpened ? "Last Opened" : "Alphabetical";
 }
 
-static std::string get_list_format_label(BookListFormat fmt) {
+static const char* get_list_format_value(BookListFormat fmt) {
   if (fmt == BookListFormat::TitleOnly)
-    return "Book List: Title";
+    return "Title";
   if (fmt == BookListFormat::Filename)
-    return "Book List: Filename";
-  return "Book List: Title & Author";
+    return "Filename";
+  return "Title & Author";
 }
 
-static std::string get_rotate_display_label(bool rotated) {
-  return std::string("Display: ") + (rotated ? "Landscape" : "Portrait");
+static const char* get_rotate_display_value(bool rotated) {
+  return rotated ? "Landscape" : "Portrait";
 }
 
-static std::string get_menu_font_label(int size) {
-  return std::string("Menu Size: ") + (size == 0 ? "Small" : (size == 1 ? "Medium" : "Large"));
+static const char* get_menu_font_value(int size) {
+  return size == 0 ? "Small" : (size == 1 ? "Medium" : "Large");
 }
 
-static std::string get_sleep_image_label(const std::string& path) {
+static std::string get_sleep_image_value(const std::string& path) {
   if (path.empty())
-    return "Sleep Image: Auto";
-  std::string label = "Sleep Image: ";
+    return "Auto";
+  std::string value;
   if (path.rfind("embedded:", 0) == 0) {
     int idx = std::atoi(path.c_str() + 9);
-    label += (idx == 0 ? "bird" : (idx == 1 ? "stone" : "bebop"));
+    value += (idx == 0 ? "bird" : (idx == 1 ? "stone" : "bebop"));
   } else {
     const char* p = path.rfind("bmp:", 0) == 0 ? path.c_str() + 4 : path.c_str();
     const char* slash = nullptr;
     for (const char* c = p; *c; ++c)
       if (*c == '/' || *c == '\\')
         slash = c;
-    label += (slash ? slash + 1 : p);
+    value += (slash ? slash + 1 : p);
   }
-  return label;
+  return value;
 }
 
-static std::string get_font_label(const std::string& font_path) {
-  std::string label = "Font: ";
+static std::string get_font_value(const std::string& font_path) {
+  std::string value;
   if (font_path == "Bookerly" || font_path == "Alegreya") {
-    label += font_path;
+    value += font_path;
   } else {
     const char* p = font_path.c_str();
     const char* slash = nullptr;
     for (const char* c = p; *c; ++c)
       if (*c == '/' || *c == '\\')
         slash = c;
-    label += std::string(slash ? slash + 1 : p);
+    value += std::string(slash ? slash + 1 : p);
   }
-  return label;
+  return value;
 }
 
 void SettingsScreen::on_start() {
@@ -191,38 +191,38 @@ void SettingsScreen::on_start() {
 
   // --- Appearance ---
   idx_rotate_display_ = count();
-  add_item(get_rotate_display_label(app_ && app_->rotate_display()));
+  add_setting("Display", get_rotate_display_value(app_ && app_->rotate_display()));
 
   idx_menu_font_ = count();
-  add_item(get_menu_font_label(app_ ? app_->menu_font_size() : 0));
+  add_setting("Menu Size", get_menu_font_value(app_ ? app_->menu_font_size() : 0));
 
   idx_list_format_ = count();
   if (app_) {
-    add_item(get_list_format_label(app_->main_menu() ? app_->main_menu()->list_format() : BookListFormat::TitleOnly));
+    add_setting("Book List", get_list_format_value(app_->main_menu() ? app_->main_menu()->list_format() : BookListFormat::TitleOnly));
   } else {
-    add_item("List: Title");
+    add_setting("Book List", "Title");
   }
 
   idx_sort_order_ = count();
-  add_item(get_sort_order_label(app_ ? app_->sort_order() : BookSortOrder::Alphabetical));
+  add_setting("Sort", get_sort_order_value(app_ ? app_->sort_order() : BookSortOrder::Alphabetical));
 
   idx_font_ = count();
-  add_item(get_font_label(sd_fonts_[font_sel_idx_]));
+  add_setting("Font", get_font_value(sd_fonts_[font_sel_idx_]));
 
   idx_sleep_image_ = count();
-  add_item(get_sleep_image_label(sleep_images_[sleep_image_sel_idx_]));
+  add_setting("Sleep Image", get_sleep_image_value(sleep_images_[sleep_image_sel_idx_]));
 
   add_separator();
 
   // --- Controls ---
   idx_invert_side_ = count();
-  add_item(get_side_paging_label(app_->invert_side_buttons()));
+  add_setting("Side Paging", get_side_paging_value(app_->invert_side_buttons()));
 
   idx_invert_bottom_paging_ = count();
-  add_item(get_bottom_paging_label(app_->invert_bottom_paging()));
+  add_setting("Bottom Paging", get_bottom_paging_value(app_->invert_bottom_paging()));
 
   idx_invert_menu_ = count();
-  add_item(get_menu_nav_label(app_->invert_menu_buttons()));
+  add_setting("Menu Nav", get_menu_nav_value(app_->invert_menu_buttons()));
 
   add_separator();
 
@@ -309,7 +309,7 @@ void SettingsScreen::on_select(int index) {
     if (app_) {
       BookSortOrder order = (app_->sort_order() == BookSortOrder::Alphabetical) ? BookSortOrder::LastOpened : BookSortOrder::Alphabetical;
       app_->set_sort_order(order);
-      set_item_label(idx_sort_order_, get_sort_order_label(order));
+      set_item_value(idx_sort_order_, get_sort_order_value(order));
     }
     return;
   }
@@ -324,7 +324,7 @@ void SettingsScreen::on_select(int index) {
         fmt = BookListFormat::TitleAndAuthor;
       }
       app_->main_menu()->set_list_format(fmt);
-      set_item_label(idx_list_format_, get_list_format_label(fmt));
+      set_item_value(idx_list_format_, get_list_format_value(fmt));
     }
     app_->save_settings_();
     return;
@@ -333,7 +333,7 @@ void SettingsScreen::on_select(int index) {
     if (app_) {
       bool v = !app_->invert_menu_buttons();
       app_->set_invert_menu_buttons(v);
-      set_item_label(idx_invert_menu_, get_menu_nav_label(v));
+      set_item_value(idx_invert_menu_, get_menu_nav_value(v));
     }
     return;
   }
@@ -341,7 +341,7 @@ void SettingsScreen::on_select(int index) {
     if (app_) {
       bool v = !app_->invert_bottom_paging();
       app_->set_invert_bottom_paging(v);
-      set_item_label(idx_invert_bottom_paging_, get_bottom_paging_label(v));
+      set_item_value(idx_invert_bottom_paging_, get_bottom_paging_value(v));
     }
     return;
   }
@@ -349,7 +349,7 @@ void SettingsScreen::on_select(int index) {
     if (app_) {
       bool v = !app_->invert_side_buttons();
       app_->set_invert_side_buttons(v);
-      set_item_label(idx_invert_side_, get_side_paging_label(v));
+      set_item_value(idx_invert_side_, get_side_paging_value(v));
     }
     return;
   }
@@ -357,7 +357,7 @@ void SettingsScreen::on_select(int index) {
     if (app_ && buf_) {
       bool v = !app_->rotate_display();
       app_->set_rotate_display(v);
-      set_item_label(idx_rotate_display_, get_rotate_display_label(v));
+      set_item_value(idx_rotate_display_, get_rotate_display_value(v));
       buf_->set_rotation(v ? Rotation::Deg0 : Rotation::Deg90);
     }
     return;
@@ -374,7 +374,7 @@ void SettingsScreen::on_select(int index) {
     if (app_ && !sd_fonts_.empty()) {
       font_sel_idx_ = (font_sel_idx_ + 1) % sd_fonts_.size();
       app_->set_custom_font_path(sd_fonts_[font_sel_idx_]);
-      set_item_label(idx_font_, get_font_label(sd_fonts_[font_sel_idx_]));
+      set_item_value(idx_font_, get_font_value(sd_fonts_[font_sel_idx_]));
     }
     return;
   }
@@ -382,7 +382,7 @@ void SettingsScreen::on_select(int index) {
     if (app_ && !sleep_images_.empty()) {
       sleep_image_sel_idx_ = (sleep_image_sel_idx_ + 1) % static_cast<int>(sleep_images_.size());
       app_->set_sleep_image_path(sleep_images_[sleep_image_sel_idx_]);
-      set_item_label(idx_sleep_image_, get_sleep_image_label(sleep_images_[sleep_image_sel_idx_]));
+      set_item_value(idx_sleep_image_, get_sleep_image_value(sleep_images_[sleep_image_sel_idx_]));
     }
     return;
   }

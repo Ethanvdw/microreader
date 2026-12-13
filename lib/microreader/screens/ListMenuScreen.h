@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -43,22 +44,29 @@ class ListMenuScreen : public IScreen {
   }
 
  protected:
-  const char* title_ = nullptr;
-  const char* title2_ = nullptr;
+  std::string_view title_;
+  std::string_view title2_;
 
   std::string subtitle_;
   std::string subtitle2_;
-  std::string subtitle3_;
-
-  void set_alignment_left(bool left) {
-    align_left_ = left;
-  }
+  void set_wrapped_title(std::string_view title, const DrawBuffer& buf);
 
   void add_item(const std::string& label, int indent = 0) {
     owned_strings_.push_back(label);
     labels_.push_back(std::string_view(owned_strings_.back()));
     separators_.push_back(false);
     indents_.push_back(indent);
+  }
+  void add_setting(std::string_view label, std::string_view value) {
+    add_item(std::string(label));
+    set_item_value(static_cast<int>(labels_.size()) - 1, value);
+  }
+  void set_item_value(int index, std::string_view value) {
+    if (index >= 0 && index < static_cast<int>(labels_.size())) {
+      if (static_cast<size_t>(index) >= values_.size())
+        values_.resize(index + 1);
+      values_[index] = value;
+    }
   }
   // Zero-copy overload: stores a view into the caller-owned string.
   // The caller must ensure the referenced string outlives this screen.
@@ -82,6 +90,7 @@ class ListMenuScreen : public IScreen {
   }
   void clear_items() {
     labels_.clear();
+    values_.clear();
     owned_strings_.clear();
     separators_.clear();
     indents_.clear();
@@ -93,6 +102,7 @@ class ListMenuScreen : public IScreen {
   // for the fallback path in ListMenuScreen::start().
   void free_items_storage() {
     { std::vector<std::string_view> tmp; labels_.swap(tmp); }
+    { std::vector<std::string> tmp; values_.swap(tmp); }
     { std::deque<std::string> tmp; owned_strings_.swap(tmp); }
     { std::vector<bool> tmp; separators_.swap(tmp); }
     { std::vector<int> tmp; indents_.swap(tmp); }
@@ -149,6 +159,7 @@ class ListMenuScreen : public IScreen {
 
  private:
   std::vector<std::string_view> labels_;
+  std::vector<std::string> values_;
   std::deque<std::string> owned_strings_;  // backing storage for copied labels
   std::vector<bool> separators_;
   std::vector<int> indents_;
@@ -159,28 +170,25 @@ class ListMenuScreen : public IScreen {
   int hold_frames_up_ = 0;
   int hold_frames_down_ = 0;
 
-  bool align_left_ = false;
   bool on_start_set_selection_ = false;
   bool force_redraw_ = false;
 
   DrawBuffer* buf_ = nullptr;
   IRuntime* runtime_ = nullptr;
 
-  // Computes the header height (title + subtitles) without drawing anything.
-  // Used by ensure_visible_() and center_on_selected_() before a draw pass.
-  int compute_header_h_() const;
+  struct Layout {
+    int left;
+    int right;
+    int divider_y;
+    int list_y;
+    int row_height;
+    int visible;
+  };
 
-  // 1. Draws title, title2, and subtitles. Returns the header height (pixels from y=0 to
-  //    where list items may start).
-  int draw_header_(DrawBuffer& buf, int W, int H) const;
-
-  // 2. Draws the battery bar and button-hint glyphs at the bottom of the screen.
-  //    Returns the height reserved at the bottom (list items must stay above this).
-  int draw_bottom_(DrawBuffer& buf, int W, int H, std::optional<uint8_t> battery_pct) const;
-
-  // 3. Draws the scrollable item list, scrollbar, and area-boundary indicator lines,
-  //    given the already-known header and bottom heights.
-  void draw_list_(DrawBuffer& buf, int W, int H, int header_h, int bottom_h) const;
+  Layout layout(const DrawBuffer& buf) const;
+  void draw_header_(DrawBuffer& buf, const Layout& menu) const;
+  void draw_bottom_(DrawBuffer& buf, int W, int H, std::optional<uint8_t> battery_pct) const;
+  void draw_list_(DrawBuffer& buf, const Layout& menu) const;
 
   // 4. Draws the four navigaton-button hint glyphs. Called by draw_bottom_.
   void draw_button_hints_(DrawBuffer& buf) const;

@@ -178,13 +178,20 @@ Interactive commands include `open`, `rm`, `upload`, `btn` (simulate button pres
 
 ## Font Generation
 
-UI fonts (the bitmap fonts used for the device interface) are built from source using `tools/generate_font.py` and embedded as headers:
+The menus use DejaVu Sans 2.37, embedded as 1-bit bitmaps. Download the two TTFs from the [DejaVu release](https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37). The [font license](resources/fonts/DejaVu-LICENSE.txt) is included in the repo. Terminus covers any glyphs missing from DejaVu and supplies the shared font used by reader hints and status messages.
 
-```powershell
-python tools/generate_font.py resources/fonts/terminus/Terminus-Bold.ttf 14 --header lib/microreader/display/ui_font_small.h --bw-only --ranges ui
-python tools/generate_font.py resources/fonts/terminus/Terminus-Bold.ttf 18 --header lib/microreader/display/ui_font_medium.h --bw-only --ranges ui
-python tools/generate_font.py resources/fonts/terminus/Terminus-Bold.ttf 24 --header lib/microreader/display/ui_font_large.h --bw-only --ranges ui
-python tools/generate_font.py resources/fonts/terminus/Terminus-Bold.ttf 32 --header lib/microreader/display/ui_font_header.h --bw-only --ranges ui
+```bash
+for spec in menu-small:14 medium:18 large:24 header:28; do
+    name=${spec%:*}
+    size=${spec#*:}
+    face=DejaVuSans
+    if [ "$name" = header ]; then face=DejaVuSans-Bold; fi
+    python tools/generate_font.py "path/to/ttf/$face.ttf" "$size" \
+        -o "/tmp/ui-$name.mbf" --header "lib/microreader/display/ui_font_${name//-/_}.h" \
+        --bw-only --ranges ui --fallback resources/fonts/terminus/Terminus-Bold.ttf
+done
+python tools/generate_font.py resources/fonts/terminus/Terminus-Bold.ttf 14 \
+    -o /tmp/ui-small.mbf --header lib/microreader/display/ui_font_small.h --bw-only --ranges ui
 ```
 
 Reader fonts (`.mfb`) are generated via the browser **Font Generator** in the [microreader-manager](https://cidvonhighwind.github.io/microreader/). SD card fonts must fit within 3.375 MB (`0x360000` bytes including the 4 KB header).
